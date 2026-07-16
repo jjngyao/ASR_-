@@ -1,19 +1,24 @@
 # 云端 ASR 飞书笔记实施计划
 
+> **状态说明：** 本文件是已经完成的基础流水线历史计划。MiMo、DeepSeek、质量智能体、思维导图和表格的当前增量实施以 [`2026-07-16-mimo-deepseek-quality-pipeline.md`](2026-07-16-mimo-deepseek-quality-pipeline.md) 为准。
+
 > **供智能体执行者使用：** 必须使用子技能 `superpowers:subagent-driven-development`（推荐）或 `superpowers:executing-plans`，逐项实施本计划。各步骤使用复选框（`- [ ]`）跟踪状态。
 
-**目标：** 构建一个可断点续跑的 Python CLI，通过云端说话人分离 API 批量转写长录音，并生成带证据引用、适合飞书的 Markdown 笔记。
+**目标：** 构建一个可断点续跑的 Python CLI，通过 MiMo ASR 批量转写长录音，并使用 DeepSeek 生成带块级证据引用、思维导图和表格的飞书 Markdown 笔记。
 
 **架构：** 使用清单驱动的流水线，将每个阶段持久化为 JSON：录音清单、音频分块、不可变 ASR 响应、规范化转写片段、片段笔记、单场录音笔记以及跨录音总笔记。每个阶段使用输入哈希和明确状态，使重复运行能够跳过已完成工作，并在不重复支付 ASR 费用的情况下重新生成下游产物。
 
-**技术栈：** Python 3.11+、OpenAI Python SDK、Pydantic 2、Typer、python-dotenv、pytest、Ruff，以及可从 `PATH` 调用的外部 `ffmpeg`/`ffprobe`。
+**技术栈：** Python 3.11+、OpenAI 兼容 Python SDK、Pydantic 2、Typer、python-dotenv、pytest、Ruff，以及可从 `PATH` 调用的外部 `ffmpeg`/`ffprobe`。
 
 ## 全局约束
 
-- 默认 ASR 模型为 `gpt-4o-transcribe-diarize`，但供应商和模型名称均通过配置指定。
-- API 密钥只能从环境变量或已被忽略的本地 `.env` 文件读取。
+- 默认 ASR 模型为 `mimo-v2.5-asr`，Base URL 为 `https://api.xiaomimimo.com/v1`，默认切块为 5 分钟。
+- 默认笔记模型为 `deepseek-v4-pro`，Base URL 为 `https://api.deepseek.com`。
+- MiMo 与 DeepSeek 分别使用 `MIMO_API_KEY` 和 `DEEPSEEK_API_KEY`，只能从环境变量或已被忽略的本地 `.env` 文件读取。
 - 原始 ASR 响应不可变，绝不能被覆盖。
-- 最终笔记中的每条事实、决策和行动项必须至少保留一个录音时间戳引用。
+- MiMo 未提供的逐句时间戳、置信度和说话人标签不得伪造；最终笔记中的每条事实、决策和行动项必须至少保留一个录音块级时间范围引用。
+- 每次 DeepSeek 输出先经过确定性校验，失败时最多修正两次；最终笔记额外经过一次独立审稿。
+- 思维导图和表格由模型输出结构化数据，再由本地渲染器生成 Mermaid、缩进树和 Markdown 表格。
 - 达到配置的费用或请求预算后，停止创建新请求。
 - 首次端到端运行先处理具有代表性的 20–30 分钟样本，再处理完整六小时录音。
 - 第一版输出 Markdown，不登录飞书，也不直接写入飞书。
