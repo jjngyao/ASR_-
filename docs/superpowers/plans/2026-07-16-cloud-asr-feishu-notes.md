@@ -1,64 +1,64 @@
-# Cloud ASR Feishu Notes Implementation Plan
+# 云端 ASR 飞书笔记实施计划
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **供智能体执行者使用：** 必须使用子技能 `superpowers:subagent-driven-development`（推荐）或 `superpowers:executing-plans`，逐项实施本计划。各步骤使用复选框（`- [ ]`）跟踪状态。
 
-**Goal:** Build a resumable Python CLI that transcribes batches of long recordings through a cloud diarization API and produces evidence-linked Markdown notes suitable for Feishu.
+**目标：** 构建一个可断点续跑的 Python CLI，通过云端说话人分离 API 批量转写长录音，并生成带证据引用、适合飞书的 Markdown 笔记。
 
-**Architecture:** A manifest-driven pipeline persists every stage as JSON: inventory, audio chunks, immutable ASR responses, normalized transcript segments, segment notes, recording notes, and a final cross-recording note. Each stage uses input hashes and explicit statuses so reruns skip completed work and downstream stages can be regenerated without paying for ASR again.
+**架构：** 使用清单驱动的流水线，将每个阶段持久化为 JSON：录音清单、音频分块、不可变 ASR 响应、规范化转写片段、片段笔记、单场录音笔记以及跨录音总笔记。每个阶段使用输入哈希和明确状态，使重复运行能够跳过已完成工作，并在不重复支付 ASR 费用的情况下重新生成下游产物。
 
-**Tech Stack:** Python 3.11+, OpenAI Python SDK, Pydantic 2, Typer, python-dotenv, pytest, Ruff, external `ffmpeg`/`ffprobe` available on `PATH`.
+**技术栈：** Python 3.11+、OpenAI Python SDK、Pydantic 2、Typer、python-dotenv、pytest、Ruff，以及可从 `PATH` 调用的外部 `ffmpeg`/`ffprobe`。
 
-## Global Constraints
+## 全局约束
 
-- Default ASR model is `gpt-4o-transcribe-diarize`, but provider and model names are configuration values.
-- API keys are read only from environment variables or an ignored local `.env` file.
-- Raw ASR responses are immutable and must never be overwritten.
-- Every final fact, decision, and action item must retain at least one recording timestamp reference.
-- Stop creating new requests when the configured cost or request budget is reached.
-- First end-to-end execution uses a representative 20–30 minute sample before the complete six-hour batch.
-- The first release outputs Markdown and does not log into or write directly to Feishu.
+- 默认 ASR 模型为 `gpt-4o-transcribe-diarize`，但供应商和模型名称均通过配置指定。
+- API 密钥只能从环境变量或已被忽略的本地 `.env` 文件读取。
+- 原始 ASR 响应不可变，绝不能被覆盖。
+- 最终笔记中的每条事实、决策和行动项必须至少保留一个录音时间戳引用。
+- 达到配置的费用或请求预算后，停止创建新请求。
+- 首次端到端运行先处理具有代表性的 20–30 分钟样本，再处理完整六小时录音。
+- 第一版输出 Markdown，不登录飞书，也不直接写入飞书。
 
-## File Map
+## 文件映射
 
 ```text
-pyproject.toml                         # package metadata, dependencies, CLI and test configuration
-.env.example                           # required environment variables without secrets
-.gitignore                             # secrets, local workspace and caches
-src/asr_notes/config.py                # validated application configuration
-src/asr_notes/models.py                # shared Pydantic data contracts
-src/asr_notes/storage.py               # atomic JSON reads/writes and input hashes
-src/asr_notes/inventory.py             # audio discovery and ffprobe metadata
-src/asr_notes/audio.py                 # chunk planning and ffmpeg extraction
-src/asr_notes/asr_client.py            # cloud ASR adapter
-src/asr_notes/transcribe.py            # resumable ASR orchestration
-src/asr_notes/cleaning.py              # glossary-based deterministic transcript cleaning
-src/asr_notes/note_client.py           # structured text-model calls
-src/asr_notes/summarize.py             # hierarchical segment/recording/final summaries
-src/asr_notes/render.py                # Feishu-compatible Markdown rendering
-src/asr_notes/cli.py                   # user commands and stage composition
-tests/                                 # unit and contract tests mirroring modules
+pyproject.toml                         # 包元数据、依赖、CLI 和测试配置
+.env.example                           # 不含密钥的必需环境变量示例
+.gitignore                             # 密钥、本地工作区和缓存的忽略规则
+src/asr_notes/config.py                # 经校验的应用配置
+src/asr_notes/models.py                # 共享 Pydantic 数据契约
+src/asr_notes/storage.py               # 原子 JSON 读写和输入哈希
+src/asr_notes/inventory.py             # 音频发现和 ffprobe 元数据
+src/asr_notes/audio.py                 # 分块规划和 ffmpeg 提取
+src/asr_notes/asr_client.py            # 云端 ASR 适配器
+src/asr_notes/transcribe.py            # 可恢复的 ASR 编排
+src/asr_notes/cleaning.py              # 基于术语表的确定性转写清洗
+src/asr_notes/note_client.py           # 结构化文本模型调用
+src/asr_notes/summarize.py             # 片段、单场和最终分层摘要
+src/asr_notes/render.py                # 飞书兼容 Markdown 渲染
+src/asr_notes/cli.py                   # 用户命令和阶段组合
+tests/                                 # 与模块对应的单元测试和契约测试
 ```
 
 ---
 
-### Task 1: Project Foundation and Persistent Contracts
+### 任务 1：项目基础与持久化契约
 
-**Files:**
-- Create: `pyproject.toml`
-- Create: `.env.example`
-- Create: `.gitignore`
-- Create: `src/asr_notes/__init__.py`
-- Create: `src/asr_notes/config.py`
-- Create: `src/asr_notes/models.py`
-- Create: `src/asr_notes/storage.py`
-- Create: `tests/test_config.py`
-- Create: `tests/test_storage.py`
+**文件：**
+- 新建：`pyproject.toml`
+- 新建：`.env.example`
+- 新建：`.gitignore`
+- 新建：`src/asr_notes/__init__.py`
+- 新建：`src/asr_notes/config.py`
+- 新建：`src/asr_notes/models.py`
+- 新建：`src/asr_notes/storage.py`
+- 新建：`tests/test_config.py`
+- 新建：`tests/test_storage.py`
 
-**Interfaces:**
-- Consumes: environment variables and local JSON paths.
-- Produces: `Settings.load()`, `TranscriptSegment`, `EvidenceRef`, `atomic_write_json()`, `read_json()`, and `sha256_file()` for every later task.
+**接口：**
+- 输入：环境变量和本地 JSON 路径。
+- 输出：供后续任务使用的 `Settings.load()`、`TranscriptSegment`、`EvidenceRef`、`atomic_write_json()`、`read_json()` 和 `sha256_file()`。
 
-- [ ] **Step 1: Write failing configuration and storage tests**
+- [ ] **步骤 1：编写失败的配置与存储测试**
 
 ```python
 # tests/test_config.py
@@ -86,13 +86,13 @@ def test_sha256_file_is_stable(tmp_path):
     assert sha256_file(path) == sha256_file(path)
 ```
 
-- [ ] **Step 2: Run tests and confirm imports fail**
+- [ ] **步骤 2：运行测试并确认导入失败**
 
-Run: `python -m pytest tests/test_config.py tests/test_storage.py -q`
+运行：`python -m pytest tests/test_config.py tests/test_storage.py -q`
 
-Expected: collection fails with `ModuleNotFoundError: No module named 'asr_notes'`.
+预期：测试收集阶段失败，并出现 `ModuleNotFoundError: No module named 'asr_notes'`。
 
-- [ ] **Step 3: Add package metadata and dependencies**
+- [ ] **步骤 3：添加包元数据和依赖**
 
 ```toml
 # pyproject.toml
@@ -143,7 +143,7 @@ __pycache__/
 workspace/
 ```
 
-- [ ] **Step 4: Implement settings, contracts, and atomic storage**
+- [ ] **步骤 4：实现配置、数据契约和原子存储**
 
 ```python
 # src/asr_notes/config.py
@@ -241,36 +241,36 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 ```
 
-- [ ] **Step 5: Run foundation checks**
+- [ ] **步骤 5：运行基础检查**
 
-Run: `python -m pytest tests/test_config.py tests/test_storage.py -q`
+运行：`python -m pytest tests/test_config.py tests/test_storage.py -q`
 
-Expected: `3 passed`.
+预期：`3 passed`。
 
-Run: `python -m ruff check src tests`
+运行：`python -m ruff check src tests`
 
-Expected: `All checks passed!` after correcting import formatting reported by Ruff.
+预期：修正 Ruff 报告的导入格式后，输出 `All checks passed!`。
 
-- [ ] **Step 6: Commit the foundation when the directory is initialized as Git**
+- [ ] **步骤 6：目录初始化为 Git 仓库后提交基础功能**
 
 ```powershell
 git add pyproject.toml .env.example .gitignore src/asr_notes tests/test_config.py tests/test_storage.py
 git commit -m "feat: add ASR notes project foundation"
 ```
 
-### Task 2: Audio Inventory and Deterministic Chunking
+### 任务 2：音频清单与确定性分块
 
-**Files:**
-- Create: `src/asr_notes/inventory.py`
-- Create: `src/asr_notes/audio.py`
-- Create: `tests/test_inventory.py`
-- Create: `tests/test_audio.py`
+**文件：**
+- 新建：`src/asr_notes/inventory.py`
+- 新建：`src/asr_notes/audio.py`
+- 新建：`tests/test_inventory.py`
+- 新建：`tests/test_audio.py`
 
-**Interfaces:**
-- Consumes: `Settings.workspace`, `sha256_file()`, and audio files under `workspace/audio`.
-- Produces: `probe_audio(path) -> AudioAsset`, `build_inventory(audio_dir) -> list[AudioAsset]`, `plan_chunks(asset, max_minutes) -> list[AudioChunk]`, and `extract_chunk(chunk, output_path)`.
+**接口：**
+- 输入：`Settings.workspace`、`sha256_file()` 以及 `workspace/audio` 下的音频文件。
+- 输出：`probe_audio(path) -> AudioAsset`、`build_inventory(audio_dir) -> list[AudioAsset]`、`plan_chunks(asset, max_minutes) -> list[AudioChunk]` 和 `extract_chunk(chunk, output_path)`。
 
-- [ ] **Step 1: Write tests for supported files, duplicate hashes, and chunk offsets**
+- [ ] **步骤 1：为支持的文件、重复哈希和分块偏移编写测试**
 
 ```python
 # tests/test_audio.py
@@ -296,13 +296,13 @@ def test_supported_audio_files_ignores_non_audio(tmp_path):
     assert [p.name for p in supported_audio_files(tmp_path)] == ["a.mp3", "b.m4a"]
 ```
 
-- [ ] **Step 2: Run tests and confirm missing modules**
+- [ ] **步骤 2：运行测试并确认模块缺失**
 
-Run: `python -m pytest tests/test_inventory.py tests/test_audio.py -q`
+运行：`python -m pytest tests/test_inventory.py tests/test_audio.py -q`
 
-Expected: collection fails because `asr_notes.audio` and `asr_notes.inventory` do not exist.
+预期：由于 `asr_notes.audio` 和 `asr_notes.inventory` 尚不存在，测试收集失败。
 
-- [ ] **Step 3: Implement contracts, discovery, ffprobe, and chunk planning**
+- [ ] **步骤 3：实现数据契约、文件发现、ffprobe 探测和分块规划**
 
 ```python
 # src/asr_notes/audio.py
@@ -366,32 +366,32 @@ def build_inventory(audio_dir: Path) -> list[AudioAsset]:
     return assets
 ```
 
-- [ ] **Step 4: Run inventory tests**
+- [ ] **步骤 4：运行音频清单测试**
 
-Run: `python -m pytest tests/test_inventory.py tests/test_audio.py -q`
+运行：`python -m pytest tests/test_inventory.py tests/test_audio.py -q`
 
-Expected: `2 passed`.
+预期：`2 passed`。
 
-- [ ] **Step 5: Commit audio preparation**
+- [ ] **步骤 5：提交音频准备功能**
 
 ```powershell
 git add src/asr_notes/inventory.py src/asr_notes/audio.py tests/test_inventory.py tests/test_audio.py
 git commit -m "feat: inventory and chunk long recordings"
 ```
 
-### Task 3: Resumable Cloud Diarization
+### 任务 3：可恢复的云端说话人分离转写
 
-**Files:**
-- Create: `src/asr_notes/asr_client.py`
-- Create: `src/asr_notes/transcribe.py`
-- Create: `tests/test_asr_client.py`
-- Create: `tests/test_transcribe.py`
+**文件：**
+- 新建：`src/asr_notes/asr_client.py`
+- 新建：`src/asr_notes/transcribe.py`
+- 新建：`tests/test_asr_client.py`
+- 新建：`tests/test_transcribe.py`
 
-**Interfaces:**
-- Consumes: extracted WAV chunks, `Settings.asr_model`, and `Settings.max_api_requests`.
-- Produces: `AsrClient.transcribe(path: Path) -> dict`, `normalize_response(recording_id: str, chunk_id: str, offset_ms: int, raw: dict) -> list[TranscriptSegment]`, and immutable `workspace/transcripts/raw/<chunk_id>.json` files.
+**接口：**
+- 输入：已提取的 WAV 分块、`Settings.asr_model` 和 `Settings.max_api_requests`。
+- 输出：`AsrClient.transcribe(path: Path) -> dict`、`normalize_response(recording_id: str, chunk_id: str, offset_ms: int, raw: dict) -> list[TranscriptSegment]`，以及不可变的 `workspace/transcripts/raw/<chunk_id>.json` 文件。
 
-- [ ] **Step 1: Write contract tests using a fake ASR client**
+- [ ] **步骤 1：使用假 ASR 客户端编写契约测试**
 
 ```python
 # tests/test_transcribe.py
@@ -412,13 +412,13 @@ def test_completed_raw_response_is_not_requested_twice(tmp_path):
     assert first[0].start_ms == 11_000
 ```
 
-- [ ] **Step 2: Run the test and confirm the orchestration is missing**
+- [ ] **步骤 2：运行测试并确认编排模块缺失**
 
-Run: `python -m pytest tests/test_transcribe.py -q`
+运行：`python -m pytest tests/test_transcribe.py -q`
 
-Expected: import fails for `asr_notes.transcribe`.
+预期：导入 `asr_notes.transcribe` 失败。
 
-- [ ] **Step 3: Implement the SDK adapter and lossless response serialization**
+- [ ] **步骤 3：实现 SDK 适配器和无损响应序列化**
 
 ```python
 # src/asr_notes/asr_client.py
@@ -460,35 +460,35 @@ def transcribe_chunk(recording_id, chunk_id, audio_path, offset_ms, workspace, c
     return normalize_response(recording_id, chunk_id, offset_ms, raw)
 ```
 
-- [ ] **Step 4: Run tests, then add retry classification tests for 429 and 5xx**
+- [ ] **步骤 4：运行测试，再添加 429 和 5xx 重试分类测试**
 
-Run: `python -m pytest tests/test_asr_client.py tests/test_transcribe.py -q`
+运行：`python -m pytest tests/test_asr_client.py tests/test_transcribe.py -q`
 
-Expected: all tests pass; retry tests assert 429/5xx retry up to three times while 401 fails immediately. Implement retries with bounded exponential delays injected as a testable `sleep` callable.
+预期：所有测试通过；重试测试验证 429/5xx 最多重试三次，而 401 立即失败。使用可注入、可测试的 `sleep` 回调实现有界指数退避。
 
-- [ ] **Step 5: Add request-budget enforcement**
+- [ ] **步骤 5：增加请求预算限制**
 
-Add a `RequestBudget(limit: int)` object whose `consume()` raises `BudgetExceeded` before an API call once the count equals the limit. Test with limit `1` and two unfinished chunks; expected result is one raw response and one `BudgetExceeded`.
+添加 `RequestBudget(limit: int)` 对象；当计数达到上限时，`consume()` 在 API 调用前抛出 `BudgetExceeded`。使用上限 `1` 和两个未完成分块进行测试，预期得到一个原始响应并出现一次 `BudgetExceeded`。
 
-- [ ] **Step 6: Commit cloud transcription**
+- [ ] **步骤 6：提交云端转写功能**
 
 ```powershell
 git add src/asr_notes/asr_client.py src/asr_notes/transcribe.py tests/test_asr_client.py tests/test_transcribe.py
 git commit -m "feat: add resumable diarized cloud transcription"
 ```
 
-### Task 4: Deterministic Cleaning and Review Flags
+### 任务 4：确定性清洗与复核标记
 
-**Files:**
-- Create: `src/asr_notes/cleaning.py`
-- Create: `tests/test_cleaning.py`
-- Create: `workspace/glossary/example.json`
+**文件：**
+- 新建：`src/asr_notes/cleaning.py`
+- 新建：`tests/test_cleaning.py`
+- 新建：`workspace/glossary/example.json`
 
-**Interfaces:**
-- Consumes: `list[TranscriptSegment]` and an exact replacement glossary.
-- Produces: cleaned segments that retain `text_raw`, plus review flags for uncertain speakers, low confidence, names, dates, and numeric expressions.
+**接口：**
+- 输入：`list[TranscriptSegment]` 和精确替换术语表。
+- 输出：保留 `text_raw` 的清洗片段，以及针对不确定说话人、低置信度、人名、日期和数字表达的复核标记。
 
-- [ ] **Step 1: Write a failing non-destructive cleaning test**
+- [ ] **步骤 1：编写失败的非破坏性清洗测试**
 
 ```python
 from asr_notes.cleaning import clean_segment
@@ -503,13 +503,13 @@ def test_cleaning_preserves_raw_text_and_applies_glossary():
     assert result.review_flags == []
 ```
 
-- [ ] **Step 2: Run the failing test**
+- [ ] **步骤 2：运行失败测试**
 
-Run: `python -m pytest tests/test_cleaning.py -q`
+运行：`python -m pytest tests/test_cleaning.py -q`
 
-Expected: import fails for `asr_notes.cleaning`.
+预期：导入 `asr_notes.cleaning` 失败。
 
-- [ ] **Step 3: Implement exact replacements and explicit flags**
+- [ ] **步骤 3：实现精确替换和显式标记**
 
 ```python
 # src/asr_notes/cleaning.py
@@ -533,30 +533,30 @@ def clean_segment(segment: TranscriptSegment, glossary: dict[str, str]) -> Clean
     return CleanResult(segment=segment.model_copy(update={"text_clean": text}), review_flags=flags)
 ```
 
-- [ ] **Step 4: Run tests and commit**
+- [ ] **步骤 4：运行测试并提交**
 
-Run: `python -m pytest tests/test_cleaning.py -q`
+运行：`python -m pytest tests/test_cleaning.py -q`
 
-Expected: all cleaning tests pass.
+预期：所有清洗测试通过。
 
 ```powershell
 git add src/asr_notes/cleaning.py tests/test_cleaning.py workspace/glossary/example.json
 git commit -m "feat: add non-destructive transcript cleaning"
 ```
 
-### Task 5: Hierarchical Structured Notes
+### 任务 5：分层结构化笔记
 
-**Files:**
-- Create: `src/asr_notes/note_client.py`
-- Create: `src/asr_notes/summarize.py`
-- Create: `tests/test_note_client.py`
-- Create: `tests/test_summarize.py`
+**文件：**
+- 新建：`src/asr_notes/note_client.py`
+- 新建：`src/asr_notes/summarize.py`
+- 新建：`tests/test_note_client.py`
+- 新建：`tests/test_summarize.py`
 
-**Interfaces:**
-- Consumes: cleaned transcript segments and lower-level `StructuredNote` files.
-- Produces: segment, recording, and final `StructuredNote` JSON files; each material item contains evidence references.
+**接口：**
+- 输入：清洗后的转写片段和下一级 `StructuredNote` 文件。
+- 输出：片段级、单场录音级和最终 `StructuredNote` JSON 文件；每个重要条目都包含证据引用。
 
-- [ ] **Step 1: Write failing evidence-validation tests**
+- [ ] **步骤 1：编写失败的证据校验测试**
 
 ```python
 from asr_notes.summarize import validate_evidence
@@ -568,13 +568,13 @@ def test_fact_without_evidence_is_rejected():
     assert errors == ["fact must include evidence: 预算已批准"]
 ```
 
-- [ ] **Step 2: Run tests and confirm missing summarizer**
+- [ ] **步骤 2：运行测试并确认摘要模块缺失**
 
-Run: `python -m pytest tests/test_note_client.py tests/test_summarize.py -q`
+运行：`python -m pytest tests/test_note_client.py tests/test_summarize.py -q`
 
-Expected: import fails for `asr_notes.summarize`.
+预期：导入 `asr_notes.summarize` 失败。
 
-- [ ] **Step 3: Implement the validation boundary**
+- [ ] **步骤 3：实现证据校验边界**
 
 ```python
 # src/asr_notes/summarize.py
@@ -587,13 +587,13 @@ def validate_evidence(items: list[NoteItem]) -> list[str]:
             for item in items if item.kind in REQUIRES_EVIDENCE and not item.evidence]
 ```
 
-- [ ] **Step 4: Implement structured model calls**
+- [ ] **步骤 4：实现结构化模型调用**
 
-Create `NoteClient.create_note(stage, payload) -> StructuredNote` using the official SDK structured-output parsing method supported by the installed SDK. The system prompt must state: do not invent facts, label inference explicitly, preserve supplied evidence IDs, and place uncertain data in `review_flags`. Verify the exact SDK method against installed OpenAI SDK documentation before coding; the test injects a fake client returning a valid `StructuredNote`, so no network call runs in pytest.
+使用已安装 SDK 支持的官方结构化输出解析方法创建 `NoteClient.create_note(stage, payload) -> StructuredNote`。系统提示词必须明确：不得虚构事实；显式标记推断；保留传入的证据 ID；将不确定数据写入 `review_flags`。编码前根据已安装 OpenAI SDK 文档核对准确方法；测试注入返回有效 `StructuredNote` 的假客户端，因此 pytest 不发起网络请求。
 
-- [ ] **Step 5: Implement three deterministic orchestration layers**
+- [ ] **步骤 5：实现三层确定性编排**
 
-Add the following cache helper and orchestration functions:
+添加以下缓存辅助函数和编排函数：
 
 ```python
 import hashlib
@@ -640,33 +640,33 @@ def build_final_note(recording_notes: list[StructuredNote], client,
     return _cached_note(output_path, payload, "final", client)
 ```
 
-Each function computes a SHA-256 hash of its canonical JSON input and stores it beside the output. If the hash matches, reuse the prior output. If it changes, regenerate only that node and its ancestors. Tests use two recordings, modify one segment, and assert only that recording summary and the final summary are called again.
+每个函数都计算其规范 JSON 输入的 SHA-256 哈希，并将哈希保存在输出旁边。哈希一致时复用之前的输出；哈希变化时只重新生成该节点及其上层节点。测试使用两条录音并修改其中一个片段，验证只有对应单场摘要和最终摘要会再次调用模型。
 
-- [ ] **Step 6: Run note tests and commit**
+- [ ] **步骤 6：运行笔记测试并提交**
 
-Run: `python -m pytest tests/test_note_client.py tests/test_summarize.py -q`
+运行：`python -m pytest tests/test_note_client.py tests/test_summarize.py -q`
 
-Expected: evidence rejection, cache reuse, and selective invalidation tests pass.
+预期：证据拒绝、缓存复用和选择性失效测试通过。
 
 ```powershell
 git add src/asr_notes/note_client.py src/asr_notes/summarize.py tests/test_note_client.py tests/test_summarize.py
 git commit -m "feat: generate evidence-linked hierarchical notes"
 ```
 
-### Task 6: Feishu Markdown Renderer and CLI
+### 任务 6：飞书 Markdown 渲染器与 CLI
 
-**Files:**
-- Create: `src/asr_notes/render.py`
-- Create: `src/asr_notes/cli.py`
-- Create: `tests/test_render.py`
-- Create: `tests/test_cli.py`
-- Create: `README.md`
+**文件：**
+- 新建：`src/asr_notes/render.py`
+- 新建：`src/asr_notes/cli.py`
+- 新建：`tests/test_render.py`
+- 新建：`tests/test_cli.py`
+- 新建：`README.md`
 
-**Interfaces:**
-- Consumes: pipeline configuration, audio directory, and final `StructuredNote`.
-- Produces: `workspace/notes/final/feishu-notes.md` and commands `doctor`, `inventory`, `transcribe`, `summarize`, `render`, and `run`.
+**接口：**
+- 输入：流水线配置、音频目录和最终 `StructuredNote`。
+- 输出：`workspace/notes/final/feishu-notes.md`，以及 `doctor`、`inventory`、`transcribe`、`summarize`、`render` 和 `run` 命令。
 
-- [ ] **Step 1: Write a failing Markdown rendering test**
+- [ ] **步骤 1：编写失败的 Markdown 渲染测试**
 
 ```python
 from asr_notes.render import format_timestamp, render_markdown
@@ -678,15 +678,15 @@ def test_timestamp_and_action_table(note):
     assert "[r1 00:01:00]" in output
 ```
 
-- [ ] **Step 2: Implement timestamped Markdown rendering**
+- [ ] **步骤 2：实现带时间戳的 Markdown 渲染**
 
-`render_markdown()` must create sections in this order: execution summary, core themes, decisions, action table, disagreements and open questions, people and terms, recording summaries, and transcript index. Escape pipe characters inside Markdown tables and render evidence as `[recording_id HH:MM:SS]`.
+`render_markdown()` 必须按以下顺序创建章节：执行摘要、核心主题、决策、行动项表格、分歧与未决问题、人物和术语、单场录音摘要以及转写索引。转义 Markdown 表格中的竖线字符，并将证据渲染为 `[recording_id HH:MM:SS]`。
 
-- [ ] **Step 3: Write CLI tests with Typer's `CliRunner`**
+- [ ] **步骤 3：使用 Typer 的 `CliRunner` 编写 CLI 测试**
 
-Test `doctor` without an API key, without `ffmpeg`, and with both configured. Test `inventory` using a monkeypatched `probe_audio`. Test `run --sample-minutes 20` and assert the orchestrator receives a 20-minute limit rather than processing all assets.
+分别测试 `doctor` 缺少 API 密钥、缺少 `ffmpeg` 和两者均已配置的情况。使用 monkeypatch 替换 `probe_audio` 来测试 `inventory`。测试 `run --sample-minutes 20`，并断言编排器接收到 20 分钟限制，而不是处理全部录音。
 
-- [ ] **Step 4: Implement commands and explicit approval gates**
+- [ ] **步骤 4：实现命令和显式确认门禁**
 
 ```python
 # src/asr_notes/cli.py
@@ -707,11 +707,11 @@ def run(workspace: Path = Path("workspace"), sample_minutes: int | None = None,
         raise typer.BadParameter("Pass --confirm-cloud-upload after confirming recording policy")
 ```
 
-Complete each command by composing existing module interfaces; keep provider logic out of CLI code. Print counts and output paths, never complete transcript text or credentials.
+通过组合现有模块接口完成各命令；供应商逻辑不得进入 CLI 代码。只打印数量和输出路径，绝不打印完整转写文本或凭据。
 
-- [ ] **Step 5: Write operator documentation**
+- [ ] **步骤 5：编写操作文档**
 
-Document Windows setup, Python environment creation, `ffmpeg` requirement, `.env` creation, supported formats, sample-first commands, full-run command, resume behavior, artifact locations, review flags, and Feishu Markdown import/copy instructions. Include these exact safe commands:
+记录 Windows 安装、Python 环境创建、`ffmpeg` 要求、`.env` 创建、支持格式、样本优先命令、完整运行命令、断点续跑行为、产物位置、复核标记以及飞书 Markdown 导入/复制说明。包含以下准确且安全的命令：
 
 ```powershell
 python -m venv .venv
@@ -723,42 +723,42 @@ asr-notes run --sample-minutes 20 --confirm-cloud-upload
 asr-notes run --confirm-cloud-upload
 ```
 
-- [ ] **Step 6: Run complete offline verification**
+- [ ] **步骤 6：运行完整离线验证**
 
-Run: `python -m pytest -q`
+运行：`python -m pytest -q`
 
-Expected: all tests pass without real network calls.
+预期：所有测试通过，且不发起真实网络调用。
 
-Run: `python -m ruff check src tests`
+运行：`python -m ruff check src tests`
 
-Expected: `All checks passed!`.
+预期：`All checks passed!`。
 
-Run: `python -m compileall -q src tests`
+运行：`python -m compileall -q src tests`
 
-Expected: exit code `0`.
+预期：退出码为 `0`。
 
-- [ ] **Step 7: Run the representative sample**
+- [ ] **步骤 7：运行代表性样本**
 
-After the user places recordings in `workspace/audio`, sets `OPENAI_API_KEY`, confirms upload policy, and verifies the cost/request limit:
+用户将录音放入 `workspace/audio`、设置 `OPENAI_API_KEY`、确认上传政策并核对费用/请求上限后：
 
-Run: `asr-notes run --sample-minutes 20 --confirm-cloud-upload`
+运行：`asr-notes run --sample-minutes 20 --confirm-cloud-upload`
 
-Expected: raw ASR JSON, normalized transcript JSON, layered note JSON, and `workspace/notes/final/feishu-notes.md` are created. Manually verify names, numbers, speaker boundaries, decisions, actions, and every evidence timestamp before authorizing the full run.
+预期：生成原始 ASR JSON、规范化转写 JSON、分层笔记 JSON 和 `workspace/notes/final/feishu-notes.md`。授权完整运行前，人工核对人名、数字、说话人边界、决策、行动项和每个证据时间戳。
 
-- [ ] **Step 8: Commit the completed CLI**
+- [ ] **步骤 8：提交完成的 CLI**
 
 ```powershell
 git add src/asr_notes/render.py src/asr_notes/cli.py tests/test_render.py tests/test_cli.py README.md
 git commit -m "feat: deliver resumable ASR-to-Feishu CLI"
 ```
 
-## Final Acceptance Checklist
+## 最终验收清单
 
-- [ ] Re-running the same inputs performs zero duplicate ASR calls.
-- [ ] Deleting a final summary regenerates summaries but not raw ASR.
-- [ ] Changing one glossary entry invalidates only affected notes and ancestors.
-- [ ] A failed chunk leaves other chunks processable and records an actionable error.
-- [ ] API key and transcript contents do not appear in normal logs.
-- [ ] Facts, decisions, and actions without evidence fail validation.
-- [ ] The 20-minute representative sample is manually approved before the six-hour run.
-- [ ] The generated Markdown renders correctly when pasted into Feishu.
+- [ ] 对相同输入重复运行时，不产生重复 ASR 调用。
+- [ ] 删除最终摘要后，只重新生成摘要，不重新调用原始 ASR。
+- [ ] 修改一个术语表条目时，只使受影响的笔记及其上层节点失效。
+- [ ] 单个分块失败后，其他分块仍可继续处理，并记录可操作的错误信息。
+- [ ] API 密钥和转写内容不出现在普通日志中。
+- [ ] 缺少证据的事实、决策和行动项无法通过校验。
+- [ ] 完整六小时运行前，20 分钟代表性样本已经人工批准。
+- [ ] 生成的 Markdown 粘贴到飞书后能正确渲染。

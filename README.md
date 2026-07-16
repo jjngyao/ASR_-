@@ -1,4 +1,4 @@
-# ASR Notes
+# ASR 录音笔记
 
 把多批长录音通过云端说话人转写 API 转换为可追溯的飞书 Markdown 笔记。
 
