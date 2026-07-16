@@ -13,12 +13,14 @@ from asr_notes.models import ReviewResult, StructuredNote
 from asr_notes.quality import validate_structured_note
 from asr_notes.storage import atomic_write_json
 
-GENERATE_PROMPT_VERSION = "deepseek-note-generate-v1"
+GENERATE_PROMPT_VERSION = "deepseek-note-generate-v2"
 REPAIR_PROMPT_VERSION = "deepseek-note-repair-v1"
-REVIEW_PROMPT_VERSION = "deepseek-note-review-v1"
+REVIEW_PROMPT_VERSION = "deepseek-note-review-v2"
 
 NOTE_RULES = """你负责把录音转写整理成可审计的中文笔记。
 不得虚构录音中没有的事实；推断必须标记为 inference。
+不得使用录音之外的外部知识判断内容是否正确、过时或属于口误。
+如果录音中的说法无法由输入证据确认，只能原样记录并标为需人工复核，不得自行给出外部事实作为纠正依据。
 事实、决策和行动项必须引用输入中真实存在的 evidence segment_id 和完整时间范围。
 行动项只有在原文明确给出时才能填写负责人和截止时间。
 只输出合法 JSON，不要使用 Markdown 代码围栏或补充说明。
@@ -119,6 +121,7 @@ class NoteClient:
         system = (
             "你是独立审稿角色。检查主题覆盖、重复、事实与推断边界、证据支持、"
             "思维导图层级、表格选型和飞书排版质量。只输出合法 JSON；"
+            "不得使用录音之外的外部知识判断内容是否正确、过时或属于口误；"
             "没有问题时 issues 必须为空。"
             f"提示词版本 {REVIEW_PROMPT_VERSION}。\n{self._schema_prompt(ReviewResult)}"
         )

@@ -109,6 +109,7 @@ def test_note_client_uses_deepseek_json_output(tmp_path: Path) -> None:
     assert call["reasoning_effort"] == "high"
     assert call["extra_body"] == {"thinking": {"type": "enabled"}}
     assert "JSON" in call["messages"][0]["content"]
+    assert "不得使用录音之外的外部知识" in call["messages"][0]["content"]
 
 
 def test_invalid_note_is_repaired_at_most_twice(tmp_path: Path) -> None:
@@ -151,6 +152,7 @@ def test_final_note_retries_invalid_review_repair(tmp_path: Path) -> None:
     assert result.title == "录音总笔记"
     assert len(completions.calls) == 4
     assert "审稿" in completions.calls[1]["messages"][0]["content"]
+    assert "不得使用录音之外的外部知识" in completions.calls[1]["messages"][0]["content"]
     assert len(list((tmp_path / "notes" / "reviews").glob("*.json"))) == 1
 
 
