@@ -75,7 +75,7 @@ def transcribe_stage(
     *,
     sample_minutes: int | None = None,
 ) -> dict[str, list[TranscriptSegment]]:
-    client = AsrClient(settings.mimo_api_key, settings.asr_model)
+    client = AsrClient(settings.mimo_api_key, settings.asr_model, settings.asr_base_url)
     glossary = _glossary(settings.workspace)
     by_recording: dict[str, list[TranscriptSegment]] = {}
     errors: list[dict[str, str]] = []
@@ -89,6 +89,7 @@ def transcribe_stage(
                 chunk.chunk_id,
                 chunk_path,
                 chunk.start_ms,
+                chunk.end_ms - chunk.start_ms,
                 settings.workspace,
                 client,
                 budget,

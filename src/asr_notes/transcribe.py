@@ -17,19 +17,23 @@ def normalize_response(
     chunk_id: str,
     offset_ms: int,
     raw: dict[str, Any],
+    duration_ms: int,
 ) -> list[TranscriptSegment]:
+    choices = raw.get("choices", [])
+    content = choices[0].get("message", {}).get("content") if choices else None
+    if not isinstance(content, str) or not content.strip():
+        raise ValueError("MiMo ASR returned no transcript text")
     return [
         TranscriptSegment(
             recording_id=recording_id,
             chunk_id=chunk_id,
-            segment_id=f"{chunk_id}-s{index:04d}",
-            start_ms=offset_ms + round(segment["start"] * 1000),
-            end_ms=offset_ms + round(segment["end"] * 1000),
-            speaker_id=segment.get("speaker", "UNKNOWN"),
-            text_raw=segment["text"].strip(),
-            confidence=segment.get("confidence"),
+            segment_id=f"{chunk_id}-s0001",
+            start_ms=offset_ms,
+            end_ms=offset_ms + duration_ms,
+            speaker_id="UNKNOWN",
+            text_raw=content.strip(),
+            confidence=None,
         )
-        for index, segment in enumerate(raw.get("segments", []), start=1)
     ]
 
 
@@ -38,6 +42,7 @@ def transcribe_chunk(
     chunk_id: str,
     audio_path: Path,
     offset_ms: int,
+    duration_ms: int,
     workspace: Path,
     client: TranscriptionClient,
     budget: RequestBudget,
@@ -49,4 +54,4 @@ def transcribe_chunk(
         budget.consume()
         raw = client.transcribe(audio_path)
         atomic_write_json(raw_path, raw)
-    return normalize_response(recording_id, chunk_id, offset_ms, raw)
+    return normalize_response(recording_id, chunk_id, offset_ms, raw, duration_ms)

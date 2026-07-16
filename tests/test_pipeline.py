@@ -73,7 +73,7 @@ def test_failed_chunk_is_logged_while_later_chunks_continue(monkeypatch, tmp_pat
         def transcribe(self, path: Path) -> dict:
             if "c0001" in path.name:
                 raise ValueError("unsupported audio block")
-            return {"segments": [{"start": 0.0, "end": 1.0, "speaker": "A", "text": "第二段成功"}]}
+            return {"choices": [{"message": {"role": "assistant", "content": "第二段成功"}}]}
 
     monkeypatch.setattr("asr_notes.pipeline.AsrClient", lambda *args, **kwargs: FakeAsrClient())
     monkeypatch.setattr(
@@ -100,7 +100,7 @@ def test_request_budget_exhaustion_stops_batch(monkeypatch, tmp_path: Path) -> N
 
     class FakeAsrClient:
         def transcribe(self, path: Path) -> dict:
-            return {"segments": [{"start": 0, "end": 1, "speaker": "A", "text": "成功"}]}
+            return {"choices": [{"message": {"role": "assistant", "content": "成功"}}]}
 
     monkeypatch.setattr("asr_notes.pipeline.AsrClient", lambda *args, **kwargs: FakeAsrClient())
     monkeypatch.setattr(
