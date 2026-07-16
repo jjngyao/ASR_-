@@ -51,7 +51,7 @@ def build_inventory(audio_dir: Path) -> list[AudioAsset]:
         seen_hashes.add(digest)
         assets.append(
             AudioAsset(
-                id=f"r{len(assets) + 1:04d}",
+                id=f"r-{digest[:12]}",
                 path=path,
                 sha256=digest,
                 duration_ms=probe_audio(path),
