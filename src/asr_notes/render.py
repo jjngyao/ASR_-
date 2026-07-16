@@ -1,8 +1,15 @@
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 
-from asr_notes.models import EvidenceRef, NoteItem, StructuredNote
+from asr_notes.models import (
+    EvidenceRef,
+    MindMapNode,
+    NoteItem,
+    NoteTable,
+    StructuredNote,
+)
 
 
 def format_timestamp(milliseconds: int) -> str:
@@ -12,8 +19,12 @@ def format_timestamp(milliseconds: int) -> str:
     return f"{hours:02d}:{minutes:02d}:{seconds:02d}"
 
 
+def _normalize_text(value: str) -> str:
+    return " ".join(value.split())
+
+
 def _escape_table(value: str | None) -> str:
-    return (value or "—").replace("|", "\\|").replace("\n", " ")
+    return _normalize_text(value or "—").replace("|", "\\|")
 
 
 def _evidence_text(evidence: list[EvidenceRef]) -> str:
@@ -26,51 +37,146 @@ def _bullet(item: NoteItem) -> str:
     return f"- {item.text}{suffix}"
 
 
+def _safe_node_id(value: str) -> str:
+    safe = re.sub(r"[^A-Za-z0-9_]", "_", value).strip("_") or "node"
+    return f"n_{safe}" if safe[0].isdigit() else safe
+
+
+def _tree(nodes: list[MindMapNode]) -> tuple[list[MindMapNode], dict[str, list[MindMapNode]]]:
+    roots = [node for node in nodes if node.parent_id is None]
+    children: dict[str, list[MindMapNode]] = defaultdict(list)
+    for node in nodes:
+        if node.parent_id is not None:
+            children[node.parent_id].append(node)
+    return roots, children
+
+
+def render_mind_map(nodes: list[MindMapNode]) -> str:
+    roots, children = _tree(nodes)
+    lines = ["```mermaid", "mindmap"]
+
+    def visit(node: MindMapNode, depth: int) -> None:
+        label = _normalize_text(node.label).replace('"', "'")
+        lines.append(f"{'  ' * depth}{_safe_node_id(node.id)}[\"{label}\"]")
+        for child in children.get(node.id, []):
+            visit(child, depth + 1)
+
+    for root in roots:
+        visit(root, 1)
+    lines.append("```")
+    return "\n".join(lines)
+
+
+def render_mind_map_fallback(nodes: list[MindMapNode]) -> str:
+    roots, children = _tree(nodes)
+    lines: list[str] = []
+
+    def visit(node: MindMapNode, depth: int) -> None:
+        lines.append(f"{'  ' * depth}- {_normalize_text(node.label)}")
+        for child in children.get(node.id, []):
+            visit(child, depth + 1)
+
+    for root in roots:
+        visit(root, 0)
+    return "\n".join(lines)
+
+
+def render_table(table: NoteTable) -> str:
+    lines = [
+        f"### {table.title}",
+        "",
+        f"| {' | '.join(_escape_table(header) for header in table.headers)} |",
+        f"| {' | '.join('---' for _ in table.headers)} |",
+    ]
+    for row in table.rows:
+        lines.append(f"| {' | '.join(_escape_table(cell) for cell in row.cells)} |")
+    return "\n".join(lines)
+
+
+def _all_evidence(note: StructuredNote) -> set[tuple[str, str, int, int]]:
+    refs = [ref for item in note.items for ref in item.evidence]
+    refs.extend(ref for node in note.mind_map for ref in node.evidence)
+    refs.extend(ref for table in note.tables for row in table.rows for ref in row.evidence)
+    return {
+        (ref.recording_id, ref.segment_id, ref.start_ms, ref.end_ms)
+        for ref in refs
+    }
+
+
 def render_markdown(note: StructuredNote) -> str:
     by_kind: dict[str, list[NoteItem]] = defaultdict(list)
     for item in note.items:
         by_kind[item.kind].append(item)
 
-    lines = [f"# {note.title}", "", "## 执行摘要", ""]
-    lines.extend(f"- {summary}" for summary in note.summary)
+    lines = [f"# {note.title}", "", f"> 主题：{note.title}"]
+    if note.summary:
+        lines.extend(["", "> 📌 **核心摘要**"])
+        lines.extend(f"> - {summary}" for summary in note.summary)
 
-    lines.extend(["", "## 核心主题", ""])
+    if note.mind_map:
+        lines.extend(
+            [
+                "",
+                "## 一、思维导图",
+                "",
+                "### 1. Mermaid 图",
+                "",
+                render_mind_map(note.mind_map),
+                "",
+                "### 2. 可读层级",
+                "",
+                render_mind_map_fallback(note.mind_map),
+            ]
+        )
+
     themes = by_kind["fact"] + by_kind["opinion"] + by_kind["inference"]
-    lines.extend(_bullet(item) for item in themes)
+    if themes or note.tables:
+        lines.extend(["", "## 二、核心主题与内容表格", ""])
+        if themes:
+            lines.extend(["### 1. 核心内容", ""])
+            lines.extend(_bullet(item) for item in themes)
+        for table in note.tables:
+            lines.extend(["", render_table(table)])
 
-    lines.extend(["", "## 关键决策", ""])
-    lines.extend(_bullet(item) for item in by_kind["decision"])
+    if by_kind["decision"] or by_kind["action"]:
+        lines.extend(["", "## 三、关键决策与行动项", ""])
+        if by_kind["decision"]:
+            lines.extend(["### 1. 关键决策", ""])
+            lines.extend(_bullet(item) for item in by_kind["decision"])
+        if by_kind["action"]:
+            lines.extend(
+                [
+                    "",
+                    "### 2. 行动项",
+                    "",
+                    "| 任务 | 负责人 | 截止时间 | 来源 |",
+                    "|---|---|---|---|",
+                ]
+            )
+            for item in by_kind["action"]:
+                lines.append(
+                    f"| {_escape_table(item.text)} | {_escape_table(item.owner)} | "
+                    f"{_escape_table(item.due_date)} | "
+                    f"{_escape_table(_evidence_text(item.evidence))} |"
+                )
 
-    lines.extend(
-        [
-            "",
-            "## 行动项",
-            "",
-            "| 任务 | 负责人 | 截止时间 | 来源 |",
-            "|---|---|---|---|",
-        ]
-    )
-    for item in by_kind["action"]:
-        lines.append(
-            f"| {_escape_table(item.text)} | {_escape_table(item.owner)} | "
-            f"{_escape_table(item.due_date)} | {_escape_table(_evidence_text(item.evidence))} |"
-        )
+    if by_kind["question"]:
+        lines.extend(["", "## 四、分歧与未决问题", ""])
+        lines.extend(_bullet(item) for item in by_kind["question"])
 
-    lines.extend(["", "## 分歧与未决问题", ""])
-    lines.extend(_bullet(item) for item in by_kind["question"])
-
-    lines.extend(["", "## 人物和术语复核", ""])
-    lines.extend(f"- {flag}" for flag in note.review_flags)
-
-    evidence = {
-        (ref.recording_id, ref.segment_id, ref.start_ms, ref.end_ms)
-        for item in note.items
-        for ref in item.evidence
-    }
-    lines.extend(["", "## 原始转写索引", ""])
-    for recording_id, segment_id, start_ms, end_ms in sorted(evidence):
-        lines.append(
-            f"- [{recording_id} {format_timestamp(start_ms)}–{format_timestamp(end_ms)}] "
-            f"`{segment_id}`"
-        )
+    evidence = _all_evidence(note)
+    if note.review_flags or evidence:
+        lines.extend(["", "## 五、审核提示与证据索引", ""])
+        subsection = 1
+        if note.review_flags:
+            lines.extend(["> ❗ **需复核**"])
+            lines.extend(f"> - {flag}" for flag in note.review_flags)
+            subsection += 1
+        if evidence:
+            lines.extend(["", f"### {subsection}. 原始转写索引", ""])
+            for recording_id, segment_id, start_ms, end_ms in sorted(evidence):
+                lines.append(
+                    f"- [{recording_id} {format_timestamp(start_ms)}–"
+                    f"{format_timestamp(end_ms)}] `{segment_id}`"
+                )
     return "\n".join(lines).rstrip() + "\n"
