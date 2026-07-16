@@ -137,10 +137,11 @@ def test_validation_stops_after_two_failed_repairs(tmp_path: Path) -> None:
     assert len(completions.calls) == 3
 
 
-def test_final_note_is_reviewed_and_repaired(tmp_path: Path) -> None:
+def test_final_note_retries_invalid_review_repair(tmp_path: Path) -> None:
     outputs = [
         final_note().model_dump_json(),
         ReviewResult(issues=["标题需要更明确"]).model_dump_json(),
+        '{"payload":{"recording_notes":[]}}',
         final_note("录音总笔记").model_dump_json(),
     ]
     client, completions = make_client(tmp_path, outputs)
@@ -148,7 +149,7 @@ def test_final_note_is_reviewed_and_repaired(tmp_path: Path) -> None:
     result = client.create_note("final", source_payload())
 
     assert result.title == "录音总笔记"
-    assert len(completions.calls) == 3
+    assert len(completions.calls) == 4
     assert "审稿" in completions.calls[1]["messages"][0]["content"]
     assert len(list((tmp_path / "notes" / "reviews").glob("*.json"))) == 1
 

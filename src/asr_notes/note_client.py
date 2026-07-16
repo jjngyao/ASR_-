@@ -225,18 +225,29 @@ class NoteClient:
         if not review.issues:
             return note
 
-        repaired_content = self._repair(
-            stage,
-            payload,
-            note.model_dump_json(),
-            [f"review issue: {issue}" for issue in review.issues],
+        repaired_content = note.model_dump_json()
+        repair_errors = [f"review issue: {issue}" for issue in review.issues]
+        repaired_note: StructuredNote | None = note
+        for repair_index in range(1, 3):
+            repaired_content = self._repair(
+                stage,
+                payload,
+                repaired_content,
+                repair_errors,
+            )
+            repaired_note, repair_errors = self._parse_and_validate(
+                repaired_content, payload, require_visuals=True
+            )
+            self._save_attempt(
+                stage,
+                payload,
+                "review-repair",
+                repair_index,
+                repaired_content,
+                repair_errors,
+            )
+            if repaired_note is not None and not repair_errors:
+                return repaired_note
+        raise ValueError(
+            f"review repair failed validation after 2 repairs: {'; '.join(repair_errors)}"
         )
-        repaired_note, repair_errors = self._parse_and_validate(
-            repaired_content, payload, require_visuals=True
-        )
-        self._save_attempt(
-            stage, payload, "review-repair", 1, repaired_content, repair_errors
-        )
-        if repaired_note is None or repair_errors:
-            raise ValueError(f"review repair failed validation: {'; '.join(repair_errors)}")
-        return repaired_note
