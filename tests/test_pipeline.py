@@ -17,10 +17,13 @@ from asr_notes.storage import read_json
 def make_settings(workspace: Path) -> Settings:
     return Settings(
         workspace=workspace,
-        api_key="test-key",
-        asr_model="gpt-4o-transcribe-diarize",
-        note_model="gpt-5-mini",
-        max_audio_chunk_minutes=15,
+        mimo_api_key="mimo-test",
+        deepseek_api_key="deepseek-test",
+        asr_base_url="https://api.xiaomimimo.com/v1",
+        note_base_url="https://api.deepseek.com",
+        asr_model="mimo-v2.5-asr",
+        note_model="deepseek-v4-pro",
+        max_audio_chunk_minutes=5,
         max_api_requests=10,
     )
 

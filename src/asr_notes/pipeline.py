@@ -75,7 +75,7 @@ def transcribe_stage(
     *,
     sample_minutes: int | None = None,
 ) -> dict[str, list[TranscriptSegment]]:
-    client = AsrClient(settings.api_key, settings.asr_model)
+    client = AsrClient(settings.mimo_api_key, settings.asr_model)
     glossary = _glossary(settings.workspace)
     by_recording: dict[str, list[TranscriptSegment]] = {}
     errors: list[dict[str, str]] = []
@@ -146,7 +146,7 @@ def summarize_stage(
 ) -> StructuredNote:
     if not transcripts:
         raise ValueError("no clean transcripts available to summarize")
-    client = NoteClient(settings.api_key, settings.note_model, budget=budget)
+    client = NoteClient(settings.deepseek_api_key, settings.note_model, budget=budget)
     recording_notes: list[StructuredNote] = []
     for recording_id, segments in sorted(transcripts.items()):
         segment_notes = build_segment_notes(

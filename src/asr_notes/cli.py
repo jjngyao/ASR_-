@@ -28,8 +28,10 @@ def doctor(workspace: Path = typer.Option(Path("workspace"))) -> None:
     """检查密钥、音频工具和工作目录。"""
     load_dotenv()
     errors = []
-    if not os.environ.get("OPENAI_API_KEY", "").strip():
-        errors.append("缺少 OPENAI_API_KEY")
+    if not os.environ.get("MIMO_API_KEY", "").strip():
+        errors.append("缺少 MIMO_API_KEY")
+    if not os.environ.get("DEEPSEEK_API_KEY", "").strip():
+        errors.append("缺少 DEEPSEEK_API_KEY")
     for executable in ("ffmpeg", "ffprobe"):
         if shutil.which(executable) is None:
             errors.append(f"找不到 {executable}")
@@ -60,7 +62,7 @@ def transcribe_command(
     sample_minutes: int | None = typer.Option(None),
     confirm_cloud_upload: bool = typer.Option(False, "--confirm-cloud-upload"),
 ) -> None:
-    """上传音频并生成带说话人的转写。"""
+    """上传音频并生成块级时间范围转写。"""
     if not confirm_cloud_upload:
         raise typer.BadParameter("确认录音允许上传后传入 --confirm-cloud-upload")
     settings = Settings.load(workspace)
