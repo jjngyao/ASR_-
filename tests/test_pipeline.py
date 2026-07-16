@@ -61,9 +61,7 @@ def test_summarize_rejects_empty_transcripts(tmp_path: Path) -> None:
 
 def test_failed_chunk_is_logged_while_later_chunks_continue(monkeypatch, tmp_path: Path) -> None:
     settings = make_settings(tmp_path)
-    settings = Settings(
-        **{**settings.__dict__, "max_audio_chunk_minutes": 1}
-    )
+    settings = Settings(**{**settings.__dict__, "max_audio_chunk_minutes": 1})
     source = tmp_path / "meeting.mp3"
     source.write_bytes(b"audio")
     asset = AudioAsset(id="r-abc", path=source, sha256="abc", duration_ms=120_000)
@@ -72,16 +70,15 @@ def test_failed_chunk_is_logged_while_later_chunks_continue(monkeypatch, tmp_pat
         def transcribe(self, path: Path) -> dict:
             if "c0001" in path.name:
                 raise ValueError("unsupported audio block")
-            return {
-                "segments": [
-                    {"start": 0.0, "end": 1.0, "speaker": "A", "text": "第二段成功"}
-                ]
-            }
+            return {"segments": [{"start": 0.0, "end": 1.0, "speaker": "A", "text": "第二段成功"}]}
 
     monkeypatch.setattr("asr_notes.pipeline.AsrClient", lambda *args, **kwargs: FakeAsrClient())
     monkeypatch.setattr(
         "asr_notes.pipeline.extract_chunk",
-        lambda chunk, output: (output.parent.mkdir(parents=True, exist_ok=True), output.write_bytes(b"wav")),
+        lambda chunk, output: (
+            output.parent.mkdir(parents=True, exist_ok=True),
+            output.write_bytes(b"wav"),
+        ),
     )
 
     result = transcribe_stage(settings, [asset], RequestBudget(10))
@@ -105,7 +102,10 @@ def test_request_budget_exhaustion_stops_batch(monkeypatch, tmp_path: Path) -> N
     monkeypatch.setattr("asr_notes.pipeline.AsrClient", lambda *args, **kwargs: FakeAsrClient())
     monkeypatch.setattr(
         "asr_notes.pipeline.extract_chunk",
-        lambda chunk, output: (output.parent.mkdir(parents=True, exist_ok=True), output.write_bytes(b"wav")),
+        lambda chunk, output: (
+            output.parent.mkdir(parents=True, exist_ok=True),
+            output.write_bytes(b"wav"),
+        ),
     )
 
     with pytest.raises(BudgetExceeded):

@@ -49,4 +49,3 @@ class StructuredNote(BaseModel):
     summary: list[str]
     items: list[NoteItem]
     review_flags: list[str]
-

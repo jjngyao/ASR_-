@@ -56,4 +56,3 @@ def test_run_forwards_sample_limit(monkeypatch, tmp_path: Path) -> None:
 
     assert result.exit_code == 0
     assert calls == [(tmp_path, 20)]
-

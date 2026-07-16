@@ -22,4 +22,3 @@ def test_settings_requires_api_key(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
 
     with pytest.raises(ValueError, match="OPENAI_API_KEY is required"):
         Settings.load(workspace=tmp_path, load_env=False)
-

@@ -33,9 +33,7 @@ def plan_chunks(asset: AudioAsset, max_minutes: int) -> list[AudioChunk]:
             start_ms=start_ms,
             end_ms=min(start_ms + chunk_size_ms, asset.duration_ms),
         )
-        for index, start_ms in enumerate(
-            range(0, asset.duration_ms, chunk_size_ms), start=1
-        )
+        for index, start_ms in enumerate(range(0, asset.duration_ms, chunk_size_ms), start=1)
     ]
 
 
@@ -64,4 +62,3 @@ def extract_chunk(chunk: AudioChunk, output_path: Path) -> None:
         ],
         check=True,
     )
-

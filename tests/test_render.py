@@ -39,4 +39,3 @@ def test_render_markdown_contains_actions_and_evidence() -> None:
     assert "整理测试名单 \\| 第一批" in output
     assert "[r0001 00:01:00]" in output
     assert "## 原始转写索引" in output
-

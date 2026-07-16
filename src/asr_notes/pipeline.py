@@ -79,9 +79,7 @@ def transcribe_stage(
     glossary = _glossary(settings.workspace)
     by_recording: dict[str, list[TranscriptSegment]] = {}
     errors: list[dict[str, str]] = []
-    for chunk in _select_sample_chunks(
-        assets, settings.max_audio_chunk_minutes, sample_minutes
-    ):
+    for chunk in _select_sample_chunks(assets, settings.max_audio_chunk_minutes, sample_minutes):
         try:
             chunk_path = settings.workspace / "audio_chunks" / f"{chunk.chunk_id}.wav"
             if not chunk_path.exists():
@@ -171,7 +169,9 @@ def summarize_stage(
 
 def render_stage(workspace: Path, note: StructuredNote | None = None) -> Path:
     if note is None:
-        note = StructuredNote.model_validate(read_json(workspace / "notes" / "final" / "final.json"))
+        note = StructuredNote.model_validate(
+            read_json(workspace / "notes" / "final" / "final.json")
+        )
     output_path = workspace / "notes" / "final" / "feishu-notes.md"
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(render_markdown(note), encoding="utf-8")
@@ -183,8 +183,6 @@ def run_pipeline(settings: Settings, sample_minutes: int | None = None) -> Path:
     if not assets:
         raise ValueError(f"no supported audio files found in {settings.workspace / 'audio'}")
     budget = RequestBudget(settings.max_api_requests)
-    transcripts = transcribe_stage(
-        settings, assets, budget, sample_minutes=sample_minutes
-    )
+    transcripts = transcribe_stage(settings, assets, budget, sample_minutes=sample_minutes)
     final_note = summarize_stage(settings, transcripts, budget)
     return render_stage(settings.workspace, final_note)

@@ -17,9 +17,7 @@ def _escape_table(value: str | None) -> str:
 
 
 def _evidence_text(evidence: list[EvidenceRef]) -> str:
-    return "、".join(
-        f"[{ref.recording_id} {format_timestamp(ref.start_ms)}]" for ref in evidence
-    )
+    return "、".join(f"[{ref.recording_id} {format_timestamp(ref.start_ms)}]" for ref in evidence)
 
 
 def _bullet(item: NoteItem) -> str:
@@ -76,4 +74,3 @@ def render_markdown(note: StructuredNote) -> str:
             f"`{segment_id}`"
         )
     return "\n".join(lines).rstrip() + "\n"
-

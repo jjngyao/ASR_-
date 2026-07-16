@@ -31,4 +31,3 @@ class Settings:
             max_audio_chunk_minutes=int(os.getenv("MAX_AUDIO_CHUNK_MINUTES", "15")),
             max_api_requests=int(os.getenv("MAX_API_REQUESTS", "100")),
         )
-

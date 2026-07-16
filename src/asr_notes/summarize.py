@@ -107,7 +107,5 @@ def build_final_note(
     client: StructuredNoteClient,
     output_path: Path,
 ) -> StructuredNote:
-    payload = {
-        "recording_notes": [note.model_dump(mode="json") for note in recording_notes]
-    }
+    payload = {"recording_notes": [note.model_dump(mode="json") for note in recording_notes]}
     return _cached_note(output_path, payload, "final", client)

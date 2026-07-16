@@ -86,4 +86,3 @@ def test_request_budget_stops_before_excess_call() -> None:
 
     with pytest.raises(BudgetExceeded, match="request budget exhausted"):
         budget.consume()
-

@@ -25,12 +25,8 @@ def test_completed_raw_response_is_not_requested_twice(tmp_path: Path) -> None:
     audio.write_bytes(b"audio")
     budget = RequestBudget(limit=1)
 
-    first = transcribe_chunk(
-        "r0001", "r0001-c0001", audio, 10_000, tmp_path, client, budget
-    )
-    second = transcribe_chunk(
-        "r0001", "r0001-c0001", audio, 10_000, tmp_path, client, budget
-    )
+    first = transcribe_chunk("r0001", "r0001-c0001", audio, 10_000, tmp_path, client, budget)
+    second = transcribe_chunk("r0001", "r0001-c0001", audio, 10_000, tmp_path, client, budget)
 
     assert first == second
     assert client.calls == 1

@@ -38,4 +38,3 @@ def clean_segment(segment: TranscriptSegment, glossary: dict[str, str]) -> Clean
 
     cleaned = segment.model_copy(update={"text_clean": text})
     return CleanResult(segment=cleaned, review_flags=review_flags)
-

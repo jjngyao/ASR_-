@@ -54,9 +54,7 @@ def run_hierarchy(workspace: Path, client: FakeNoteClient, text: str) -> Structu
         client,
         workspace / "notes" / "recordings" / "r0001.json",
     )
-    return build_final_note(
-        [recording_note], client, workspace / "notes" / "final" / "final.json"
-    )
+    return build_final_note([recording_note], client, workspace / "notes" / "final" / "final.json")
 
 
 def test_hierarchy_reuses_cache_for_identical_inputs(tmp_path: Path) -> None:

@@ -16,9 +16,7 @@ def test_note_client_uses_responses_parse_with_pydantic_schema() -> None:
 
     sdk = SimpleNamespace(responses=Responses())
 
-    result = NoteClient("key", "gpt-5-mini", sdk=sdk).create_note(
-        "segment", {"text": "会议文本"}
-    )
+    result = NoteClient("key", "gpt-5-mini", sdk=sdk).create_note("segment", {"text": "会议文本"})
 
     assert result == parsed
     assert calls[0]["model"] == "gpt-5-mini"

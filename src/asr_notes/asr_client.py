@@ -63,4 +63,3 @@ class AsrClient:
         return status_code in {408, 409, 429} or (
             isinstance(status_code, int) and status_code >= 500
         )
-

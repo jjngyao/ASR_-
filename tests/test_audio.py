@@ -46,4 +46,3 @@ def test_extract_chunk_uses_duration_not_absolute_end(monkeypatch, tmp_path: Pat
     assert command[command.index("-ss") + 1] == "900.000"
     assert command[command.index("-t") + 1] == "900.000"
     assert command[-1] == str(tmp_path / "chunk.wav")
-

@@ -14,9 +14,7 @@ def supported_audio_files(audio_dir: Path) -> list[Path]:
     if not audio_dir.exists():
         return []
     paths = (
-        path
-        for path in audio_dir.iterdir()
-        if path.is_file() and path.suffix.lower() in EXTENSIONS
+        path for path in audio_dir.iterdir() if path.is_file() and path.suffix.lower() in EXTENSIONS
     )
     return sorted(paths, key=lambda path: path.name.casefold())
 
