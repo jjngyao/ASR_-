@@ -32,10 +32,10 @@ DEEPSEEK_BASE_URL=https://api.deepseek.com
 ASR_MODEL=mimo-v2.5-asr
 NOTE_MODEL=deepseek-v4-pro
 MAX_AUDIO_CHUNK_MINUTES=5
-MAX_API_REQUESTS=100
+MAX_API_REQUESTS=150
 ```
 
-两枚密钥不能混用，也不要写入源码或提交到 Git。`MAX_API_REQUESTS` 是一次运行中允许发起的新 ASR、笔记、修正和审稿请求总数。命中本地缓存不消耗该额度；达到上限后立即停止，不会静默继续付费。
+两枚密钥不能混用，也不要写入源码或提交到 Git。`MAX_API_REQUESTS` 是一次运行中允许发起的新 ASR、笔记、修正和审稿请求总数。默认 150 次可覆盖六小时录音的正常路径（约 113 次）并保留少量修正余量；命中本地缓存不消耗该额度，达到上限后立即停止，不会静默继续付费。
 
 ## 准备录音
 

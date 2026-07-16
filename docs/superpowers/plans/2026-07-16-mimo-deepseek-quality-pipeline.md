@@ -109,7 +109,7 @@ DEEPSEEK_BASE_URL=https://api.deepseek.com
 ASR_MODEL=mimo-v2.5-asr
 NOTE_MODEL=deepseek-v4-pro
 MAX_AUDIO_CHUNK_MINUTES=5
-MAX_API_REQUESTS=100
+MAX_API_REQUESTS=150
 ```
 
 - [ ] **步骤 4：运行任务测试并确认通过**

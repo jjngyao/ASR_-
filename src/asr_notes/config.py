@@ -38,5 +38,5 @@ class Settings:
             asr_model=os.getenv("ASR_MODEL", "mimo-v2.5-asr"),
             note_model=os.getenv("NOTE_MODEL", "deepseek-v4-pro"),
             max_audio_chunk_minutes=int(os.getenv("MAX_AUDIO_CHUNK_MINUTES", "5")),
-            max_api_requests=int(os.getenv("MAX_API_REQUESTS", "100")),
+            max_api_requests=int(os.getenv("MAX_API_REQUESTS", "150")),
         )
