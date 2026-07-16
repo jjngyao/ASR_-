@@ -1,18 +1,31 @@
 from __future__ import annotations
 
+import hashlib
 import json
-from typing import Any
+from pathlib import Path
+from typing import Any, TypeVar
 
 from openai import OpenAI
+from pydantic import BaseModel, ValidationError
 
 from asr_notes.asr_client import RequestBudget
-from asr_notes.models import StructuredNote
+from asr_notes.models import ReviewResult, StructuredNote
+from asr_notes.quality import validate_structured_note
+from asr_notes.storage import atomic_write_json
 
-NOTE_INSTRUCTIONS = """你负责把录音转写整理成可审计的中文笔记。
+GENERATE_PROMPT_VERSION = "deepseek-note-generate-v1"
+REPAIR_PROMPT_VERSION = "deepseek-note-repair-v1"
+REVIEW_PROMPT_VERSION = "deepseek-note-review-v1"
+
+NOTE_RULES = """你负责把录音转写整理成可审计的中文笔记。
 不得虚构录音中没有的事实；推断必须标记为 inference。
-必须原样保留输入中的 evidence 引用 ID。
-事实、决策和行动项必须带 evidence；不确定信息写入 review_flags。
-行动项仅在原文明确给出时填写负责人和截止时间。"""
+事实、决策和行动项必须引用输入中真实存在的 evidence segment_id 和完整时间范围。
+行动项只有在原文明确给出时才能填写负责人和截止时间。
+只输出合法 JSON，不要使用 Markdown 代码围栏或补充说明。
+最终阶段必须输出内容驱动的 mind_map 和至少一张 tables 表格；其他阶段保持两者为空。
+"""
+
+ModelT = TypeVar("ModelT", bound=BaseModel)
 
 
 class NoteClient:
@@ -20,29 +33,210 @@ class NoteClient:
         self,
         api_key: str,
         model: str,
+        base_url: str,
+        workspace: Path,
         *,
         sdk: Any | None = None,
         budget: RequestBudget | None = None,
     ) -> None:
-        self.sdk = sdk if sdk is not None else OpenAI(api_key=api_key)
+        self.sdk = sdk if sdk is not None else OpenAI(api_key=api_key, base_url=base_url)
         self.model = model
+        self.base_url = base_url
+        self.workspace = workspace
         self.budget = budget
 
-    def create_note(self, stage: str, payload: object) -> StructuredNote:
+    @property
+    def cache_identity(self) -> dict[str, str]:
+        return {
+            "provider": "deepseek",
+            "model": self.model,
+            "base_url": self.base_url,
+            "generate_prompt": GENERATE_PROMPT_VERSION,
+            "repair_prompt": REPAIR_PROMPT_VERSION,
+            "review_prompt": REVIEW_PROMPT_VERSION,
+        }
+
+    def _consume_budget(self) -> None:
         if self.budget is not None:
             self.budget.consume()
-        response = self.sdk.responses.parse(
+
+    def _completion(self, system: str, user_payload: object) -> str:
+        self._consume_budget()
+        response = self.sdk.chat.completions.create(
             model=self.model,
-            instructions=NOTE_INSTRUCTIONS,
-            input=json.dumps(
-                {"stage": stage, "payload": payload},
-                ensure_ascii=False,
-                sort_keys=True,
-                indent=2,
-            ),
-            text_format=StructuredNote,
-            store=False,
+            messages=[
+                {"role": "system", "content": system},
+                {
+                    "role": "user",
+                    "content": json.dumps(user_payload, ensure_ascii=False, sort_keys=True),
+                },
+            ],
+            response_format={"type": "json_object"},
+            reasoning_effort="high",
+            extra_body={"thinking": {"type": "enabled"}},
         )
-        if response.output_parsed is None:
-            raise ValueError("note model returned no structured output")
-        return response.output_parsed
+        choices = getattr(response, "choices", None)
+        content = choices[0].message.content if choices else None
+        if not isinstance(content, str) or not content.strip():
+            raise ValueError("DeepSeek returned empty JSON content")
+        return content
+
+    @staticmethod
+    def _schema_prompt(model_type: type[BaseModel]) -> str:
+        schema = json.dumps(model_type.model_json_schema(), ensure_ascii=False, sort_keys=True)
+        return f"目标 JSON Schema：{schema}"
+
+    def _generate(self, stage: str, payload: object) -> str:
+        system = (
+            f"{NOTE_RULES}\n生成角色，提示词版本 {GENERATE_PROMPT_VERSION}。\n"
+            f"{self._schema_prompt(StructuredNote)}"
+        )
+        return self._completion(system, {"stage": stage, "payload": payload})
+
+    def _repair(
+        self,
+        stage: str,
+        payload: object,
+        previous_output: str,
+        errors: list[str],
+    ) -> str:
+        system = (
+            f"{NOTE_RULES}\n修正角色，提示词版本 {REPAIR_PROMPT_VERSION}。"
+            "只修正错误清单指出的问题，保留其他正确内容，返回完整 JSON。\n"
+            f"{self._schema_prompt(StructuredNote)}"
+        )
+        return self._completion(
+            system,
+            {
+                "stage": stage,
+                "payload": payload,
+                "previous_output": previous_output,
+                "validation_errors": errors,
+            },
+        )
+
+    def _review(self, payload: object, note: StructuredNote) -> tuple[ReviewResult, str]:
+        system = (
+            "你是独立审稿角色。检查主题覆盖、重复、事实与推断边界、证据支持、"
+            "思维导图层级、表格选型和飞书排版质量。只输出合法 JSON；"
+            "没有问题时 issues 必须为空。"
+            f"提示词版本 {REVIEW_PROMPT_VERSION}。\n{self._schema_prompt(ReviewResult)}"
+        )
+        content = self._completion(
+            system,
+            {"payload": payload, "note": note.model_dump(mode="json")},
+        )
+        try:
+            return ReviewResult.model_validate_json(content), content
+        except ValidationError as error:
+            raise ValueError(f"invalid review JSON: {error}") from error
+
+    @staticmethod
+    def _parse_and_validate(
+        content: str,
+        payload: object,
+        *,
+        require_visuals: bool,
+    ) -> tuple[StructuredNote | None, list[str]]:
+        try:
+            note = StructuredNote.model_validate_json(content)
+        except ValidationError as error:
+            return None, [f"invalid StructuredNote JSON: {error}"]
+        return note, validate_structured_note(note, payload, require_visuals=require_visuals)
+
+    @staticmethod
+    def _fingerprint(stage: str, payload: object) -> str:
+        encoded = json.dumps(
+            {"stage": stage, "payload": payload},
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+        return hashlib.sha256(encoded).hexdigest()[:16]
+
+    def _save_attempt(
+        self,
+        stage: str,
+        payload: object,
+        role: str,
+        index: int,
+        output: str,
+        errors: list[str],
+    ) -> None:
+        fingerprint = self._fingerprint(stage, payload)
+        atomic_write_json(
+            self.workspace
+            / "notes"
+            / "attempts"
+            / f"{fingerprint}-{stage}-{role}-{index}.json",
+            {
+                "provider": "deepseek",
+                "model": self.model,
+                "prompt_version": {
+                    "generate": GENERATE_PROMPT_VERSION,
+                    "repair": REPAIR_PROMPT_VERSION,
+                    "review": REVIEW_PROMPT_VERSION,
+                },
+                "output": output,
+                "errors": errors,
+            },
+        )
+
+    def _save_review(
+        self, stage: str, payload: object, review: ReviewResult, raw_output: str
+    ) -> None:
+        fingerprint = self._fingerprint(stage, payload)
+        atomic_write_json(
+            self.workspace / "notes" / "reviews" / f"{fingerprint}-{stage}.json",
+            {
+                "provider": "deepseek",
+                "model": self.model,
+                "prompt_version": REVIEW_PROMPT_VERSION,
+                "issues": review.issues,
+                "output": raw_output,
+            },
+        )
+
+    def create_note(self, stage: str, payload: object) -> StructuredNote:
+        require_visuals = stage == "final"
+        content = self._generate(stage, payload)
+        note, errors = self._parse_and_validate(
+            content, payload, require_visuals=require_visuals
+        )
+        self._save_attempt(stage, payload, "generate", 0, content, errors)
+
+        for repair_index in range(1, 3):
+            if not errors:
+                break
+            content = self._repair(stage, payload, content, errors)
+            note, errors = self._parse_and_validate(
+                content, payload, require_visuals=require_visuals
+            )
+            self._save_attempt(stage, payload, "repair", repair_index, content, errors)
+
+        if note is None or errors:
+            raise ValueError(f"note validation failed after 2 repairs: {'; '.join(errors)}")
+
+        if stage != "final":
+            return note
+
+        review, review_output = self._review(payload, note)
+        self._save_review(stage, payload, review, review_output)
+        if not review.issues:
+            return note
+
+        repaired_content = self._repair(
+            stage,
+            payload,
+            note.model_dump_json(),
+            [f"review issue: {issue}" for issue in review.issues],
+        )
+        repaired_note, repair_errors = self._parse_and_validate(
+            repaired_content, payload, require_visuals=True
+        )
+        self._save_attempt(
+            stage, payload, "review-repair", 1, repaired_content, repair_errors
+        )
+        if repaired_note is None or repair_errors:
+            raise ValueError(f"review repair failed validation: {'; '.join(repair_errors)}")
+        return repaired_note

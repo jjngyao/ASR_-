@@ -1,41 +1,162 @@
+from pathlib import Path
 from types import SimpleNamespace
 
-from asr_notes.models import StructuredNote
-from asr_notes.note_client import NoteClient
+import pytest
+
 from asr_notes.asr_client import RequestBudget
+from asr_notes.models import (
+    EvidenceRef,
+    MindMapNode,
+    NoteItem,
+    NoteTable,
+    NoteTableRow,
+    ReviewResult,
+    StructuredNote,
+)
+from asr_notes.note_client import NoteClient
 
 
-def test_note_client_uses_responses_parse_with_pydantic_schema() -> None:
-    calls: list[dict] = []
-    parsed = StructuredNote(title="测试", summary=[], items=[], review_flags=[])
-
-    class Responses:
-        def parse(self, **kwargs):
-            calls.append(kwargs)
-            return SimpleNamespace(output_parsed=parsed)
-
-    sdk = SimpleNamespace(responses=Responses())
-
-    result = NoteClient("key", "gpt-5-mini", sdk=sdk).create_note("segment", {"text": "会议文本"})
-
-    assert result == parsed
-    assert calls[0]["model"] == "gpt-5-mini"
-    assert calls[0]["text_format"] is StructuredNote
-    assert calls[0]["store"] is False
-    assert "不得虚构" in calls[0]["instructions"]
-    assert '"stage": "segment"' in calls[0]["input"]
+def source_payload() -> dict:
+    return {
+        "segments": [
+            {
+                "recording_id": "r1",
+                "segment_id": "s1",
+                "start_ms": 1_000,
+                "end_ms": 2_000,
+                "text_raw": "已经确认方案",
+            }
+        ]
+    }
 
 
-def test_note_client_consumes_shared_request_budget() -> None:
-    parsed = StructuredNote(title="测试", summary=[], items=[], review_flags=[])
+def evidence(segment_id: str = "s1", start_ms: int = 1_000) -> EvidenceRef:
+    return EvidenceRef(
+        recording_id="r1",
+        segment_id=segment_id,
+        start_ms=start_ms,
+        end_ms=2_000,
+    )
 
-    class Responses:
-        def parse(self, **kwargs):
-            return SimpleNamespace(output_parsed=parsed)
 
-    sdk = SimpleNamespace(responses=Responses())
+def segment_note(*, segment_id: str = "s1", start_ms: int = 1_000) -> StructuredNote:
+    return StructuredNote(
+        title="片段",
+        summary=["摘要"],
+        items=[
+            NoteItem(
+                kind="fact",
+                text="方案已经确认",
+                evidence=[evidence(segment_id, start_ms)],
+            )
+        ],
+        review_flags=[],
+    )
+
+
+def final_note(title: str = "总笔记") -> StructuredNote:
+    return StructuredNote(
+        title=title,
+        summary=["核心摘要"],
+        items=[],
+        review_flags=[],
+        mind_map=[MindMapNode(id="root", label="核心主题")],
+        tables=[
+            NoteTable(
+                title="结论表",
+                headers=["主题", "结论"],
+                rows=[NoteTableRow(cells=["方案", "已确认"])],
+            )
+        ],
+    )
+
+
+class FakeCompletions:
+    def __init__(self, outputs: list[str]) -> None:
+        self.outputs = outputs
+        self.calls: list[dict] = []
+
+    def create(self, **kwargs):
+        self.calls.append(kwargs)
+        content = self.outputs.pop(0)
+        message = SimpleNamespace(content=content)
+        return SimpleNamespace(choices=[SimpleNamespace(message=message)])
+
+
+def make_client(tmp_path: Path, outputs: list[str], budget: RequestBudget | None = None):
+    completions = FakeCompletions(outputs)
+    sdk = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+    client = NoteClient(
+        "deepseek-test",
+        "deepseek-v4-pro",
+        "https://api.deepseek.com",
+        tmp_path,
+        sdk=sdk,
+        budget=budget,
+    )
+    return client, completions
+
+
+def test_note_client_uses_deepseek_json_output(tmp_path: Path) -> None:
+    client, completions = make_client(tmp_path, [segment_note().model_dump_json()])
+
+    result = client.create_note("segment", source_payload())
+
+    assert result.title == "片段"
+    call = completions.calls[0]
+    assert call["model"] == "deepseek-v4-pro"
+    assert call["response_format"] == {"type": "json_object"}
+    assert call["reasoning_effort"] == "high"
+    assert call["extra_body"] == {"thinking": {"type": "enabled"}}
+    assert "JSON" in call["messages"][0]["content"]
+
+
+def test_invalid_note_is_repaired_at_most_twice(tmp_path: Path) -> None:
+    outputs = [
+        segment_note(segment_id="missing").model_dump_json(),
+        segment_note(start_ms=0).model_dump_json(),
+        segment_note().model_dump_json(),
+    ]
+    client, completions = make_client(tmp_path, outputs)
+
+    result = client.create_note("segment", source_payload())
+
+    assert result == segment_note()
+    assert len(completions.calls) == 3
+    assert "修正" in completions.calls[1]["messages"][0]["content"]
+    assert len(list((tmp_path / "notes" / "attempts").glob("*.json"))) == 3
+
+
+def test_validation_stops_after_two_failed_repairs(tmp_path: Path) -> None:
+    invalid = segment_note(segment_id="missing").model_dump_json()
+    client, completions = make_client(tmp_path, [invalid, invalid, invalid, invalid])
+
+    with pytest.raises(ValueError, match="note validation failed after 2 repairs"):
+        client.create_note("segment", source_payload())
+
+    assert len(completions.calls) == 3
+
+
+def test_final_note_is_reviewed_and_repaired(tmp_path: Path) -> None:
+    outputs = [
+        final_note().model_dump_json(),
+        ReviewResult(issues=["标题需要更明确"]).model_dump_json(),
+        final_note("录音总笔记").model_dump_json(),
+    ]
+    client, completions = make_client(tmp_path, outputs)
+
+    result = client.create_note("final", source_payload())
+
+    assert result.title == "录音总笔记"
+    assert len(completions.calls) == 3
+    assert "审稿" in completions.calls[1]["messages"][0]["content"]
+    assert len(list((tmp_path / "notes" / "reviews").glob("*.json"))) == 1
+
+
+def test_note_client_consumes_shared_request_budget(tmp_path: Path) -> None:
     budget = RequestBudget(limit=1)
+    client, _ = make_client(tmp_path, [segment_note().model_dump_json()], budget)
 
-    NoteClient("key", "gpt-5-mini", sdk=sdk, budget=budget).create_note("final", {})
+    client.create_note("segment", source_payload())
 
     assert budget.used == 1

@@ -147,7 +147,13 @@ def summarize_stage(
 ) -> StructuredNote:
     if not transcripts:
         raise ValueError("no clean transcripts available to summarize")
-    client = NoteClient(settings.deepseek_api_key, settings.note_model, budget=budget)
+    client = NoteClient(
+        settings.deepseek_api_key,
+        settings.note_model,
+        settings.note_base_url,
+        settings.workspace,
+        budget=budget,
+    )
     recording_notes: list[StructuredNote] = []
     for recording_id, segments in sorted(transcripts.items()):
         segment_notes = build_segment_notes(
