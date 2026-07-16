@@ -44,8 +44,32 @@ class NoteItem(BaseModel):
     evidence: list[EvidenceRef]
 
 
+class MindMapNode(BaseModel):
+    id: str
+    label: str
+    parent_id: str | None = None
+    evidence: list[EvidenceRef] = Field(default_factory=list)
+
+
+class NoteTableRow(BaseModel):
+    cells: list[str]
+    evidence: list[EvidenceRef] = Field(default_factory=list)
+
+
+class NoteTable(BaseModel):
+    title: str
+    headers: list[str]
+    rows: list[NoteTableRow]
+
+
+class ReviewResult(BaseModel):
+    issues: list[str]
+
+
 class StructuredNote(BaseModel):
     title: str
     summary: list[str]
     items: list[NoteItem]
     review_flags: list[str]
+    mind_map: list[MindMapNode] = Field(default_factory=list)
+    tables: list[NoteTable] = Field(default_factory=list)

@@ -1,0 +1,119 @@
+from asr_notes.models import (
+    EvidenceRef,
+    MindMapNode,
+    NoteItem,
+    NoteTable,
+    NoteTableRow,
+    StructuredNote,
+)
+from asr_notes.quality import validate_structured_note
+
+
+def payload_with_segment() -> dict:
+    return {
+        "segments": [
+            {
+                "segment_id": "s1",
+                "start_ms": 1_000,
+                "end_ms": 2_000,
+                "text_raw": "证据",
+            }
+        ]
+    }
+
+
+def test_final_note_requires_visuals() -> None:
+    note = StructuredNote(title="标题", summary=[], items=[], review_flags=[])
+
+    errors = validate_structured_note(note, payload_with_segment(), require_visuals=True)
+
+    assert "final note requires a mind map" in errors
+    assert "final note requires at least one table" in errors
+
+
+def test_mind_map_rejects_duplicate_missing_parent_and_cycle() -> None:
+    note = StructuredNote(
+        title="标题",
+        summary=[],
+        items=[],
+        review_flags=[],
+        mind_map=[
+            MindMapNode(id="root", label="根"),
+            MindMapNode(id="root", label="重复"),
+            MindMapNode(id="orphan", label="孤儿", parent_id="missing"),
+            MindMapNode(id="a", label="A", parent_id="b"),
+            MindMapNode(id="b", label="B", parent_id="a"),
+        ],
+    )
+
+    errors = validate_structured_note(note, payload_with_segment(), require_visuals=False)
+
+    assert "duplicate mind map node id: root" in errors
+    assert "mind map parent not found: orphan -> missing" in errors
+    assert "mind map contains a cycle" in errors
+
+
+def test_table_rows_must_match_header_width() -> None:
+    note = StructuredNote(
+        title="标题",
+        summary=[],
+        items=[],
+        review_flags=[],
+        tables=[
+            NoteTable(
+                title="对比",
+                headers=["项目", "结论"],
+                rows=[NoteTableRow(cells=["只有一列"])],
+            )
+        ],
+    )
+
+    errors = validate_structured_note(note, payload_with_segment(), require_visuals=False)
+
+    assert "table '对比' row 1 has 1 cells; expected 2" in errors
+
+
+def test_evidence_must_exist_and_match_source_range() -> None:
+    note = StructuredNote(
+        title="标题",
+        summary=[],
+        items=[
+            NoteItem(
+                kind="fact",
+                text="事实一",
+                evidence=[
+                    EvidenceRef(
+                        recording_id="r1", segment_id="missing", start_ms=0, end_ms=1
+                    )
+                ],
+            ),
+            NoteItem(
+                kind="decision",
+                text="事实二",
+                evidence=[
+                    EvidenceRef(
+                        recording_id="r1", segment_id="s1", start_ms=0, end_ms=2_000
+                    )
+                ],
+            ),
+        ],
+        review_flags=[],
+    )
+
+    errors = validate_structured_note(note, payload_with_segment(), require_visuals=False)
+
+    assert "unknown evidence segment_id: missing" in errors
+    assert "evidence range mismatch for s1" in errors
+
+
+def test_fact_decision_and_action_require_evidence() -> None:
+    note = StructuredNote(
+        title="标题",
+        summary=[],
+        items=[NoteItem(kind="fact", text="无证据事实", evidence=[])],
+        review_flags=[],
+    )
+
+    errors = validate_structured_note(note, payload_with_segment(), require_visuals=False)
+
+    assert "fact must include evidence: 无证据事实" in errors
