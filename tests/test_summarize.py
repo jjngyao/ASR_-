@@ -17,8 +17,9 @@ def test_fact_without_evidence_is_rejected() -> None:
 
 
 class FakeNoteClient:
-    def __init__(self) -> None:
+    def __init__(self, identity: str = "model-a") -> None:
         self.calls: list[str] = []
+        self.cache_identity = {"provider": "test", "model": identity}
 
     def create_note(self, stage: str, payload: object) -> StructuredNote:
         self.calls.append(stage)
@@ -75,3 +76,12 @@ def test_changed_segment_invalidates_each_ancestor(tmp_path: Path) -> None:
     run_hierarchy(tmp_path, client, "修订文本")
 
     assert client.calls == ["segment", "recording", "final"]
+
+
+def test_changed_client_identity_invalidates_each_cached_note(tmp_path: Path) -> None:
+    run_hierarchy(tmp_path, FakeNoteClient("model-a"), "相同文本")
+    changed_client = FakeNoteClient("model-b")
+
+    run_hierarchy(tmp_path, changed_client, "相同文本")
+
+    assert changed_client.calls == ["segment", "recording", "final"]

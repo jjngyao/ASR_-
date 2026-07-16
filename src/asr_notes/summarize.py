@@ -13,6 +13,9 @@ REQUIRES_EVIDENCE = {"fact", "decision", "action"}
 
 
 class StructuredNoteClient(Protocol):
+    @property
+    def cache_identity(self) -> dict[str, str]: ...
+
     def create_note(self, stage: str, payload: object) -> StructuredNote: ...
 
 
@@ -40,7 +43,14 @@ def _cached_note(
     stage: str,
     client: StructuredNoteClient,
 ) -> StructuredNote:
-    digest = _canonical_hash(payload)
+    cache_identity = client.cache_identity
+    digest = _canonical_hash(
+        {
+            "stage": stage,
+            "payload": payload,
+            "client_identity": cache_identity,
+        }
+    )
     cache_path = path.with_suffix(".cache.json")
     if path.exists() and cache_path.exists():
         cache = read_json(cache_path)
@@ -52,7 +62,14 @@ def _cached_note(
     if errors:
         raise ValueError("; ".join(errors))
     atomic_write_json(path, note.model_dump(mode="json"))
-    atomic_write_json(cache_path, {"input_hash": digest, "stage": stage})
+    atomic_write_json(
+        cache_path,
+        {
+            "input_hash": digest,
+            "stage": stage,
+            "client_identity": cache_identity,
+        },
+    )
     return note
 
 
