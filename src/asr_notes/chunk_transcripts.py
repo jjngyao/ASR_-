@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import hashlib
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -28,6 +30,19 @@ class ChunkTranscript(BaseModel):
     asr_model: str = Field(min_length=1)
     strategy_version: str = Field(min_length=1)
     text: str = Field(min_length=1)
+
+
+@dataclass(frozen=True)
+class ChunkTranscriptionTask:
+    batch_name: str
+    filename: str
+    chunk: SizedChunk
+
+
+@dataclass(frozen=True)
+class ChunkBatchResult:
+    transcripts: list[ChunkTranscript]
+    errors: list[dict[str, str]]
 
 
 def _sha256(path: Path) -> str:
@@ -83,3 +98,47 @@ def transcribe_sized_chunk(
     result = ChunkTranscript(**identity, text=_response_text(raw))
     atomic_write_json(output_path, result.model_dump(mode="json"))
     return result
+
+
+def transcribe_chunk_batch(
+    tasks: list[ChunkTranscriptionTask],
+    transcript_dir: Path,
+    client: TranscriptionClient,
+    budget: RequestBudget,
+    *,
+    max_workers: int = 3,
+) -> ChunkBatchResult:
+    if max_workers <= 0:
+        raise ValueError("max_workers must be positive")
+    transcripts: list[ChunkTranscript] = []
+    errors: list[dict[str, str]] = []
+    with ThreadPoolExecutor(max_workers=max_workers) as executor:
+        futures = {
+            executor.submit(
+                transcribe_sized_chunk,
+                task.batch_name,
+                task.filename,
+                task.chunk,
+                transcript_dir,
+                client,
+                budget,
+            ): task
+            for task in tasks
+        }
+        for future in as_completed(futures):
+            task = futures[future]
+            try:
+                transcripts.append(future.result())
+            except Exception as error:
+                errors.append(
+                    {
+                        "recording_id": task.chunk.recording_id,
+                        "filename": task.filename,
+                        "chunk_id": task.chunk.chunk_id,
+                        "error_type": type(error).__name__,
+                        "message": str(error)[:500],
+                    }
+                )
+    transcripts.sort(key=lambda item: (item.recording_id, item.start_ms, item.chunk_id))
+    errors.sort(key=lambda item: (item["recording_id"], item["chunk_id"]))
+    return ChunkBatchResult(transcripts=transcripts, errors=errors)

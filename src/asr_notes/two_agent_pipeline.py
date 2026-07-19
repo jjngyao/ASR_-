@@ -18,7 +18,11 @@ from asr_notes.agent_models import (
 )
 from asr_notes.asr_client import AsrClient, RequestBudget
 from asr_notes.config import Settings
-from asr_notes.chunk_transcripts import ChunkTranscript, transcribe_sized_chunk
+from asr_notes.chunk_transcripts import (
+    ChunkTranscript,
+    ChunkTranscriptionTask,
+    transcribe_chunk_batch,
+)
 from asr_notes.inventory import build_inventory
 from asr_notes.json_agent import JsonAgent
 from asr_notes.models import StructuredNote
@@ -391,6 +395,7 @@ def run_source_pipeline(
     evidence_segments: list[dict[str, Any]] = []
     errors: list[dict[str, str]] = []
     manifest: list[dict[str, Any]] = []
+    transcription_tasks: list[ChunkTranscriptionTask] = []
     policy = ChunkPolicy()
     for asset in assets:
         try:
@@ -418,38 +423,35 @@ def run_source_pipeline(
                     "size_bytes": chunk.path.stat().st_size,
                 }
             )
-            try:
-                transcript = transcribe_sized_chunk(
-                    job.name,
-                    asset.path.name,
-                    chunk,
-                    job.transcript_dir,
-                    active_clients.asr,
-                    budget,
+            transcription_tasks.append(
+                ChunkTranscriptionTask(
+                    batch_name=job.name,
+                    filename=asset.path.name,
+                    chunk=chunk,
                 )
-                transcripts_by_recording.setdefault(asset.id, []).append(transcript)
-                evidence_segments.append(
-                    {
-                        "recording_id": asset.id,
-                        "chunk_id": chunk.chunk_id,
-                        "segment_id": f"{chunk.chunk_id}-s0001",
-                        "start_ms": chunk.start_ms,
-                        "end_ms": chunk.end_ms,
-                        "speaker_id": "UNKNOWN",
-                        "text_raw": transcript.text,
-                        "confidence": None,
-                    }
-                )
-            except Exception as error:
-                errors.append(
-                    {
-                        "recording_id": asset.id,
-                        "filename": asset.path.name,
-                        "chunk_id": chunk.chunk_id,
-                        "error_type": type(error).__name__,
-                        "message": str(error)[:500],
-                    }
-                )
+            )
+    batch_result = transcribe_chunk_batch(
+        transcription_tasks,
+        job.transcript_dir,
+        active_clients.asr,
+        budget,
+        max_workers=3,
+    )
+    errors.extend(batch_result.errors)
+    for transcript in batch_result.transcripts:
+        transcripts_by_recording.setdefault(transcript.recording_id, []).append(transcript)
+        evidence_segments.append(
+            {
+                "recording_id": transcript.recording_id,
+                "chunk_id": transcript.chunk_id,
+                "segment_id": f"{transcript.chunk_id}-s0001",
+                "start_ms": transcript.start_ms,
+                "end_ms": transcript.end_ms,
+                "speaker_id": "UNKNOWN",
+                "text_raw": transcript.text,
+                "confidence": None,
+            }
+        )
     atomic_write_json(job.transcript_dir / "manifest.json", manifest)
     atomic_write_json(job.log_dir / "transcription-errors.json", errors)
     if errors:

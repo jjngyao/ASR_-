@@ -4,6 +4,7 @@ import base64
 import mimetypes
 import time
 from pathlib import Path
+from threading import Lock
 from typing import Any, Callable
 
 from openai import OpenAI
@@ -19,11 +20,13 @@ class RequestBudget:
             raise ValueError("request budget limit must be positive")
         self.limit = limit
         self.used = 0
+        self._lock = Lock()
 
     def consume(self) -> None:
-        if self.used >= self.limit:
-            raise BudgetExceeded("request budget exhausted")
-        self.used += 1
+        with self._lock:
+            if self.used >= self.limit:
+                raise BudgetExceeded("request budget exhausted")
+            self.used += 1
 
 
 class AsrClient:
