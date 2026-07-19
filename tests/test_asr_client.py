@@ -76,7 +76,9 @@ def test_asr_client_retries_429_then_succeeds(tmp_path: Path) -> None:
     assert sleeps == [1.0, 2.0]
 
 
-def test_asr_client_rejects_empty_transcript(tmp_path: Path) -> None:
+def test_asr_client_returns_valid_empty_transcript_for_upper_layer_review(
+    tmp_path: Path,
+) -> None:
     class Completions:
         def create(self, **kwargs):
             return FakeResponse("")
@@ -85,8 +87,11 @@ def test_asr_client_rejects_empty_transcript(tmp_path: Path) -> None:
     path = tmp_path / "chunk.wav"
     path.write_bytes(b"audio")
 
-    with pytest.raises(ValueError, match="MiMo ASR returned no transcript text"):
-        AsrClient("test", "model", "https://example.test/v1", sdk=sdk).transcribe(path)
+    result = AsrClient(
+        "test", "model", "https://example.test/v1", sdk=sdk
+    ).transcribe(path)
+
+    assert result["choices"][0]["message"]["content"] == ""
 
 
 def test_asr_client_does_not_retry_authentication_error(tmp_path: Path) -> None:

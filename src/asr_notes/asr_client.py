@@ -71,8 +71,8 @@ class AsrClient:
                 raw = response.model_dump(mode="json")
                 choices = raw.get("choices", [])
                 content = choices[0].get("message", {}).get("content") if choices else None
-                if not isinstance(content, str) or not content.strip():
-                    raise ValueError("MiMo ASR returned no transcript text")
+                if not isinstance(content, str):
+                    raise ValueError("MiMo ASR returned an invalid transcript response")
                 return raw
             except Exception as error:
                 if not self._is_retryable(error) or attempt + 1 >= self.max_attempts:
