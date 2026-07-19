@@ -10,11 +10,27 @@
 data/<批次>/                         原始录音
 workspace/ASR_truck/<批次>/          该批切分音频
 workspace/truck_docs/<批次>/         逐片转写文本及清单
-workspace/<批次>/                    双智能体中间产物、日志和审稿记录
+workspace/other/product/<批次>/      双智能体正式中间产物
+workspace/other/review/<批次>/       检查、修正和独立审稿记录
+workspace/other/logs/<批次>/         运行状态和错误日志
 feishu-notes/<批次>笔记.md           该批全部录音的最终汇总笔记
 ```
 
 一个 `data` 一级子文件夹就是一个独立批次。不同批次的切片、转写、缓存和笔记不得交叉读取。
+
+`product` 内按智能体数据流继续分层：
+
+```text
+workspace/other/product/<批次>/
+  cleaner/                           清洗智能体逐录音结果
+  handoffs/                          清洗智能体交给写作智能体的结构化交接包
+  writer/
+    outline.json                     写作智能体的批次提纲
+    sections/                        写作智能体的独立章节草稿
+    final.json                       可重新渲染的最终结构化笔记
+```
+
+`review/<批次>` 分为 `cleaner`、`writer` 和 `final`，保存模型初稿、格式修正、确定性检查与独立审稿记录；`logs/<批次>` 只保存流水线状态、转写错误和智能体调用错误。后续阶段需要读取的正式数据只能放入 `product`，最终供人阅读的 Markdown 只能放入 `feishu-notes`。
 
 ## 切片策略
 
@@ -57,7 +73,7 @@ workspace/truck_docs/7.11-7.12/
 - 已存在且身份一致的切片音频不重新生成。
 - 已存在且身份一致的逐片转写不重新调用 MiMo。
 - 原始录音、切片参数、编码设置或 ASR 模型变化时，只使相关录音的切片和下游缓存失效。
-- 某片失败时继续记录错误，但整批不得进入清洗和写作，也不得生成或覆盖最终笔记。
+- 某片失败时写入 `workspace/other/logs/<批次>/transcription-errors.json`，但整批不得进入清洗和写作，也不得生成或覆盖最终笔记。
 - 重复运行同一命令时只继续失败或缺失的切片。
 - 最终 Markdown 使用临时文件写完后原子替换。
 
@@ -89,7 +105,9 @@ asr-notes run --source "data/7.11-7.12" --confirm-cloud-upload
 ```text
 workspace/ASR_truck/7.11-7.12/          全部合规切片
 workspace/truck_docs/7.11-7.12/         全部逐片转写和批次清单
-workspace/7.11-7.12/logs/               空的转写错误清单
+workspace/other/product/7.11-7.12/      完整双智能体正式中间产物
+workspace/other/review/7.11-7.12/       完整修正和审稿记录
+workspace/other/logs/7.11-7.12/         空的转写错误清单和成功状态
 feishu-notes/7.11-7.12笔记.md           一份完整汇总笔记
 ```
 
