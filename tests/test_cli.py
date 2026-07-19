@@ -31,32 +31,72 @@ def test_doctor_reports_missing_ffmpeg(monkeypatch, tmp_path: Path) -> None:
 
 
 def test_run_requires_cloud_upload_confirmation(tmp_path: Path) -> None:
-    result = runner.invoke(app, ["run", "--workspace", str(tmp_path)])
+    source = tmp_path / "data" / "batch"
+    source.mkdir(parents=True)
+    result = runner.invoke(app, ["run", "--source", str(source)])
 
     assert result.exit_code != 0
     assert "--confirm-cloud-upload" in result.output
 
 
-def test_run_forwards_sample_limit(monkeypatch, tmp_path: Path) -> None:
-    calls: list[tuple[Path, int | None]] = []
+def test_run_forwards_source_job(monkeypatch, tmp_path: Path) -> None:
+    calls = []
+    source = tmp_path / "data" / "batch"
+    source.mkdir(parents=True)
+    monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("MIMO_API_KEY", "mimo-test")
     monkeypatch.setenv("DEEPSEEK_API_KEY", "deepseek-test")
     monkeypatch.setattr(
-        "asr_notes.pipeline.run_pipeline",
-        lambda settings, sample_minutes=None: calls.append((settings.workspace, sample_minutes)),
+        "asr_notes.cli.run_source_pipeline",
+        lambda job, settings: calls.append((job, settings)),
     )
 
     result = runner.invoke(
         app,
         [
             "run",
-            "--workspace",
-            str(tmp_path),
+            "--source",
+            str(source),
+            "--confirm-cloud-upload",
+        ],
+    )
+
+    assert result.exit_code == 0
+    assert len(calls) == 1
+    job, settings = calls[0]
+    assert job.name == "batch"
+    assert job.workspace == tmp_path / "workspace" / "batch"
+    assert settings.workspace == job.workspace
+
+
+def test_run_rejects_source_outside_data(tmp_path: Path) -> None:
+    source = tmp_path / "other" / "batch"
+    source.mkdir(parents=True)
+
+    result = runner.invoke(
+        app,
+        ["run", "--source", str(source), "--confirm-cloud-upload"],
+    )
+
+    assert result.exit_code != 0
+    assert "data" in result.output
+
+
+def test_run_has_no_sample_minutes_option(tmp_path: Path) -> None:
+    source = tmp_path / "data" / "batch"
+    source.mkdir(parents=True)
+
+    result = runner.invoke(
+        app,
+        [
+            "run",
+            "--source",
+            str(source),
             "--sample-minutes",
             "20",
             "--confirm-cloud-upload",
         ],
     )
 
-    assert result.exit_code == 0
-    assert calls == [(tmp_path, 20)]
+    assert result.exit_code != 0
+    assert "sample-minutes" in result.output

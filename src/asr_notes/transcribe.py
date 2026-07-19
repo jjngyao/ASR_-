@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from asr_notes.asr_client import RequestBudget
+from asr_notes.audio import AudioAsset
 from asr_notes.models import TranscriptSegment
 from asr_notes.storage import atomic_write_json, read_json
 
@@ -55,3 +56,37 @@ def transcribe_chunk(
         raw = client.transcribe(audio_path)
         atomic_write_json(raw_path, raw)
     return normalize_response(recording_id, chunk_id, offset_ms, raw, duration_ms)
+
+
+def transcribe_recording(
+    asset: AudioAsset,
+    workspace: Path,
+    client: TranscriptionClient,
+    budget: RequestBudget,
+) -> list[TranscriptSegment]:
+    raw_path = workspace / "transcripts" / "raw" / f"{asset.id}.json"
+    meta_path = workspace / "transcripts" / "raw" / f"{asset.id}.meta.json"
+    cache_identity = {
+        "audio_sha256": asset.sha256,
+        "model": getattr(client, "model", client.__class__.__name__),
+        "strategy": "whole-recording-v1",
+    }
+    cache_hit = (
+        raw_path.exists()
+        and meta_path.exists()
+        and read_json(meta_path) == cache_identity
+    )
+    if cache_hit:
+        raw = read_json(raw_path)
+    else:
+        budget.consume()
+        raw = client.transcribe(asset.path)
+        atomic_write_json(raw_path, raw)
+        atomic_write_json(meta_path, cache_identity)
+    return normalize_response(
+        asset.id,
+        f"{asset.id}-whole",
+        0,
+        raw,
+        asset.duration_ms,
+    )

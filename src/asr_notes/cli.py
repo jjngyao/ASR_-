@@ -9,8 +9,8 @@ from dotenv import load_dotenv
 
 from asr_notes.config import Settings
 from asr_notes.models import StructuredNote
+from asr_notes.inventory import build_inventory
 from asr_notes.pipeline import (
-    inventory_stage,
     load_clean_transcripts,
     load_inventory,
     render_stage,
@@ -18,7 +18,9 @@ from asr_notes.pipeline import (
     transcribe_stage,
 )
 from asr_notes.asr_client import RequestBudget
-from asr_notes.storage import read_json
+from asr_notes.storage import atomic_write_json, read_json
+from asr_notes.source_job import resolve_source_job
+from asr_notes.two_agent_pipeline import run_source_pipeline
 
 app = typer.Typer(no_args_is_help=True, help="将长录音转为可追溯的飞书 Markdown 笔记。")
 
@@ -50,9 +52,19 @@ def doctor(workspace: Path = typer.Option(Path("workspace"))) -> None:
 
 
 @app.command("inventory")
-def inventory_command(workspace: Path = typer.Option(Path("workspace"))) -> None:
-    """扫描音频并生成去重清单。"""
-    assets = inventory_stage(workspace)
+def inventory_command(
+    source: Path = typer.Option(..., "--source", help="data 下的一级批次文件夹"),
+) -> None:
+    """扫描一个 data 批次并生成去重清单。"""
+    try:
+        job = resolve_source_job(source, Path.cwd())
+    except ValueError as error:
+        raise typer.BadParameter(str(error), param_hint="--source") from error
+    assets = build_inventory(job.source_dir)
+    atomic_write_json(
+        job.workspace / "manifests" / "inventory.json",
+        [asset.model_dump(mode="json") for asset in assets],
+    )
     typer.echo(f"发现 {len(assets)} 个唯一录音")
 
 
@@ -96,16 +108,17 @@ def render_command(workspace: Path = typer.Option(Path("workspace"))) -> None:
 
 @app.command("run")
 def run_command(
-    workspace: Path = typer.Option(Path("workspace")),
-    sample_minutes: int | None = typer.Option(None),
+    source: Path = typer.Option(..., "--source", help="data 下的一级批次文件夹"),
     confirm_cloud_upload: bool = typer.Option(False, "--confirm-cloud-upload"),
 ) -> None:
-    """执行完整可恢复流水线。"""
+    """整段转写一个批次，并生成一份汇总飞书笔记。"""
     if not confirm_cloud_upload:
         raise typer.BadParameter("确认录音允许上传后传入 --confirm-cloud-upload")
-    settings = Settings.load(workspace)
-    from asr_notes.pipeline import run_pipeline
-
-    output = run_pipeline(settings, sample_minutes=sample_minutes)
+    try:
+        job = resolve_source_job(source, Path.cwd())
+    except ValueError as error:
+        raise typer.BadParameter(str(error), param_hint="--source") from error
+    settings = Settings.load(job.workspace)
+    output = run_source_pipeline(job, settings)
     if output is not None:
         typer.echo(str(output))
