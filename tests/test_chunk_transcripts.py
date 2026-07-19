@@ -109,6 +109,28 @@ def test_oversized_chunk_is_rejected_before_request(tmp_path: Path) -> None:
     assert budget.used == 0
 
 
+def test_empty_asr_response_is_saved_as_reviewable_empty_audio(tmp_path: Path) -> None:
+    chunk = make_chunk(tmp_path)
+
+    class EmptyClient(FakeClient):
+        def transcribe(self, path: Path) -> dict:
+            self.calls += 1
+            return {"choices": [{"message": {"content": ""}}]}
+
+    result = transcribe_sized_chunk(
+        "batch",
+        "one.mp3",
+        chunk,
+        tmp_path / "docs",
+        EmptyClient(),
+        RequestBudget(1),
+    )
+
+    assert result.text == "[该切片无可识别语音]"
+    assert result.review_flags == ["MiMo 未返回转写文本，请人工确认该切片是否为空音频"]
+    assert (tmp_path / "docs" / "r-1-c0001.json").exists()
+
+
 def test_chunk_batch_runs_with_bounded_parallelism(tmp_path: Path) -> None:
     lock = Lock()
 

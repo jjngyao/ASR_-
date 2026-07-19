@@ -30,6 +30,7 @@ class ChunkTranscript(BaseModel):
     asr_model: str = Field(min_length=1)
     strategy_version: str = Field(min_length=1)
     text: str = Field(min_length=1)
+    review_flags: list[str] = Field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -53,12 +54,15 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _response_text(raw: dict[str, Any]) -> str:
+def _response_text(raw: dict[str, Any]) -> tuple[str, list[str]]:
     choices = raw.get("choices", [])
     content = choices[0].get("message", {}).get("content") if choices else None
     if not isinstance(content, str) or not content.strip():
-        raise ValueError("MiMo ASR returned no transcript text")
-    return content.strip()
+        return (
+            "[该切片无可识别语音]",
+            ["MiMo 未返回转写文本，请人工确认该切片是否为空音频"],
+        )
+    return content.strip(), []
 
 
 def transcribe_sized_chunk(
@@ -91,11 +95,12 @@ def transcribe_sized_chunk(
     output_path = transcript_dir / f"{chunk.chunk_id}.json"
     if output_path.exists():
         cached = ChunkTranscript.model_validate(read_json(output_path))
-        if cached.model_dump(exclude={"text"}) == identity:
+        if cached.model_dump(exclude={"text", "review_flags"}) == identity:
             return cached
     budget.consume()
     raw = client.transcribe(chunk.path)
-    result = ChunkTranscript(**identity, text=_response_text(raw))
+    text, review_flags = _response_text(raw)
+    result = ChunkTranscript(**identity, text=text, review_flags=review_flags)
     atomic_write_json(output_path, result.model_dump(mode="json"))
     return result
 

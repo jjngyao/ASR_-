@@ -50,9 +50,10 @@ def merge_chunk_texts(chunks: list[ChunkTranscript]) -> MergedTranscript:
     if any(item.recording_id != recording_id for item in ordered):
         raise ValueError("chunk transcripts must belong to one recording")
     text = ordered[0].text.strip()
-    review_flags: list[str] = []
+    review_flags: list[str] = list(ordered[0].review_flags)
     previous = ordered[0]
     for current in ordered[1:]:
+        review_flags.extend(current.review_flags)
         cut = _reliable_prefix_cut(text, current.text)
         if cut is None:
             review_flags.append(

@@ -55,3 +55,12 @@ def test_merge_orders_chunks_by_time() -> None:
     )
 
     assert result.text.index("前面的独立内容") < result.text.index("后面的独立内容")
+
+
+def test_merge_preserves_chunk_review_flags() -> None:
+    item = chunk("c1", 0, 100_000, "[该切片无可识别语音]")
+    item.review_flags = ["人工确认该切片是否为空音频"]
+
+    result = merge_chunk_texts([item])
+
+    assert result.review_flags == ["人工确认该切片是否为空音频"]
