@@ -12,6 +12,11 @@ class SourceJob:
     source_dir: Path
     name: str
     workspace: Path
+    chunk_dir: Path
+    transcript_dir: Path
+    product_dir: Path
+    review_dir: Path
+    log_dir: Path
     output_path: Path
 
 
@@ -28,9 +33,16 @@ def resolve_source_job(source: Path, project_root: Path = Path(".")) -> SourceJo
     if not source_dir.is_dir() or source_dir.parent != data_root:
         raise ValueError("--source 必须是 data 的一级子文件夹")
     name = validate_source_name(source_dir.name)
+    workspace_root = root / "workspace"
+    product_dir = workspace_root / "other" / "product" / name
     return SourceJob(
         source_dir=source_dir,
         name=name,
-        workspace=root / "workspace" / name,
+        workspace=product_dir,
+        chunk_dir=workspace_root / "ASR_truck" / name,
+        transcript_dir=workspace_root / "truck_docs" / name,
+        product_dir=product_dir,
+        review_dir=workspace_root / "other" / "review" / name,
+        log_dir=workspace_root / "other" / "logs" / name,
         output_path=root / "feishu-notes" / f"{name}笔记.md",
     )

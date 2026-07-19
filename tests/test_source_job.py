@@ -13,8 +13,21 @@ def test_source_job_derives_workspace_and_output(tmp_path: Path) -> None:
 
     assert job.name == "7.11-7.12"
     assert job.source_dir == source.resolve()
-    assert job.workspace == tmp_path / "workspace" / "7.11-7.12"
+    assert job.workspace == job.product_dir
     assert job.output_path == tmp_path / "feishu-notes" / "7.11-7.12笔记.md"
+
+
+def test_source_job_derives_classified_workspace_paths(tmp_path: Path) -> None:
+    source = tmp_path / "data" / "7.11-7.12"
+    source.mkdir(parents=True)
+
+    job = resolve_source_job(source, tmp_path)
+
+    assert job.chunk_dir == tmp_path / "workspace" / "ASR_truck" / "7.11-7.12"
+    assert job.transcript_dir == tmp_path / "workspace" / "truck_docs" / "7.11-7.12"
+    assert job.product_dir == tmp_path / "workspace" / "other" / "product" / "7.11-7.12"
+    assert job.review_dir == tmp_path / "workspace" / "other" / "review" / "7.11-7.12"
+    assert job.log_dir == tmp_path / "workspace" / "other" / "logs" / "7.11-7.12"
 
 
 @pytest.mark.parametrize("relative", ["data", "data/one/nested", "outside"])
