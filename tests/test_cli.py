@@ -65,7 +65,7 @@ def test_run_forwards_source_job(monkeypatch, tmp_path: Path) -> None:
     assert len(calls) == 1
     job, settings = calls[0]
     assert job.name == "batch"
-    assert job.workspace == tmp_path / "workspace" / "batch"
+    assert job.workspace == tmp_path / "workspace" / "other" / "product" / "batch"
     assert settings.workspace == job.workspace
 
 

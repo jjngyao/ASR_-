@@ -125,7 +125,7 @@ def test_invalid_note_is_repaired_at_most_twice(tmp_path: Path) -> None:
     assert result == segment_note()
     assert len(completions.calls) == 3
     assert "修正" in completions.calls[1]["messages"][0]["content"]
-    assert len(list((tmp_path / "notes" / "attempts").glob("*.json"))) == 3
+    assert len(list((tmp_path / "attempts").glob("*.json"))) == 3
 
 
 def test_validation_stops_after_two_failed_repairs(tmp_path: Path) -> None:
@@ -153,7 +153,7 @@ def test_final_note_retries_invalid_review_repair(tmp_path: Path) -> None:
     assert len(completions.calls) == 4
     assert "审稿" in completions.calls[1]["messages"][0]["content"]
     assert "不得使用录音之外的外部知识" in completions.calls[1]["messages"][0]["content"]
-    assert len(list((tmp_path / "notes" / "reviews").glob("*.json"))) == 1
+    assert len(list((tmp_path / "reviews").glob("*.json"))) == 1
 
 
 def test_note_client_consumes_shared_request_budget(tmp_path: Path) -> None:

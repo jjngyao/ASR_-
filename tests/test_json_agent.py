@@ -72,6 +72,6 @@ def test_json_agent_repairs_invalid_json(tmp_path: Path) -> None:
     assert result.title == "修正后"
     assert len(completions.calls) == 2
     assert "修正" in completions.calls[1]["messages"][0]["content"]
-    attempts = list((tmp_path / "notes" / "attempts" / "writer").glob("*.json"))
+    attempts = list((tmp_path / "writer").glob("*.json"))
     assert len(attempts) == 2
     assert json.loads(attempts[0].read_text(encoding="utf-8"))["errors"]

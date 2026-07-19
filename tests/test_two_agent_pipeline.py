@@ -1,6 +1,8 @@
 import json
 from pathlib import Path
 
+import pytest
+
 from asr_notes.agent_models import (
     BatchOutline,
     CleanerResult,
@@ -12,7 +14,9 @@ from asr_notes.config import Settings
 from asr_notes.models import EvidenceRef, NoteItem
 from asr_notes.models import MindMapNode, NoteTable, NoteTableRow, StructuredNote
 from asr_notes.source_job import resolve_source_job
+from asr_notes.size_chunks import SizedChunk
 from asr_notes.two_agent_pipeline import (
+    PipelineFailed,
     PipelineClients,
     RecordingTranscript,
     assemble_note,
@@ -94,9 +98,9 @@ def test_cleaner_uses_independent_call_per_recording_and_saves_handoffs(
 
     assert [call[1] for call in agent.calls] == ["clean-r-1", "clean-r-2"]
     assert [result.recording_id for result in results] == ["r-1", "r-2"]
-    assert (tmp_path / "notes" / "handoffs" / "r-1.json").exists()
-    assert (tmp_path / "notes" / "handoffs" / "r-2.json").exists()
-    assert (tmp_path / "transcripts" / "clean" / "r-1.json").exists()
+    assert (tmp_path / "handoffs" / "r-1.json").exists()
+    assert (tmp_path / "handoffs" / "r-2.json").exists()
+    assert (tmp_path / "cleaner" / "r-1.json").exists()
 
 
 def test_outline_receives_handoffs_but_not_cleaned_full_text(tmp_path: Path) -> None:
@@ -123,7 +127,7 @@ def test_outline_receives_handoffs_but_not_cleaned_full_text(tmp_path: Path) -> 
     encoded = json.dumps(agent.calls[0][2], ensure_ascii=False)
     assert "cleaned_text" not in encoded
     assert "paragraphs" not in encoded
-    assert (tmp_path / "notes" / "outline.json").exists()
+    assert (tmp_path / "writer" / "outline.json").exists()
 
 
 def test_section_writer_receives_only_requested_paragraphs(tmp_path: Path) -> None:
@@ -174,7 +178,7 @@ def test_section_writer_receives_only_requested_paragraphs(tmp_path: Path) -> No
     encoded = json.dumps(agent.calls[0][2], ensure_ascii=False)
     assert "当前章节证据" in encoded
     assert "不相关内容" not in encoded
-    assert (tmp_path / "notes" / "sections" / "s0001.json").exists()
+    assert (tmp_path / "writer" / "sections" / "s0001.json").exists()
 
 
 def test_paragraph_index_rejects_duplicate_ids() -> None:
@@ -260,9 +264,34 @@ def test_source_pipeline_creates_one_note_for_multiple_recordings(
     ]
     monkeypatch.setattr("asr_notes.two_agent_pipeline.build_inventory", lambda _: assets)
 
+    def fake_extract(asset, output_dir, policy):
+        output_dir.mkdir(parents=True, exist_ok=True)
+        midpoint = asset.duration_ms // 2 + 1_000
+        ranges = [(0, midpoint), (max(0, midpoint - 1_000), asset.duration_ms)]
+        chunks = []
+        for index, (start_ms, end_ms) in enumerate(ranges, start=1):
+            chunk_id = f"{asset.id}-c{index:04d}"
+            path = output_dir / f"{chunk_id}.mp3"
+            path.write_bytes(f"audio-{chunk_id}".encode())
+            chunks.append(
+                SizedChunk(
+                    recording_id=asset.id,
+                    chunk_id=chunk_id,
+                    source=asset.path,
+                    path=path,
+                    start_ms=start_ms,
+                    end_ms=end_ms,
+                )
+            )
+        return chunks
+
+    monkeypatch.setattr("asr_notes.two_agent_pipeline.extract_sized_chunks", fake_extract)
+
     class FakeAsr:
+        model = "mimo-v2.5-asr"
+
         def transcribe(self, path: Path) -> dict:
-            return {"choices": [{"message": {"content": f"转写-{path.name}"}}]}
+            return {"choices": [{"message": {"content": f"独立转写内容-{path.name}"}}]}
 
     def cleaner_handler(model_type, stage, payload):
         pid = payload["paragraphs"][0]["paragraph_id"]
@@ -313,7 +342,81 @@ def test_source_pipeline_creates_one_note_for_multiple_recordings(
 
     assert output == tmp_path / "feishu-notes" / "7.11-7.12笔记.md"
     assert output.exists()
-    raw_files = list((job.workspace / "transcripts" / "raw").glob("*.json"))
-    assert len([path for path in raw_files if not path.name.endswith(".meta.json")]) == 2
-    assert len(list((job.workspace / "notes" / "handoffs").glob("*.json"))) == 2
+    assert len(list(job.chunk_dir.glob("*.mp3"))) == 4
+    transcript_files = [
+        path for path in job.transcript_dir.glob("*.json") if path.name != "manifest.json"
+    ]
+    assert len(transcript_files) == 4
+    assert len(list((job.product_dir / "handoffs").glob("*.json"))) == 2
+    assert (job.product_dir / "writer" / "outline.json").exists()
+    assert (job.product_dir / "writer" / "final.json").exists()
+    assert (job.log_dir / "transcription-errors.json").exists()
     assert len(list((tmp_path / "feishu-notes").glob("*.md"))) == 1
+
+
+def test_chunk_failure_preserves_old_note_and_skips_agents(monkeypatch, tmp_path: Path) -> None:
+    source = tmp_path / "data" / "batch"
+    source.mkdir(parents=True)
+    audio = source / "one.mp3"
+    audio.write_bytes(b"one")
+    asset = AudioAsset(id="r-1", path=audio, sha256="one", duration_ms=100_000)
+    monkeypatch.setattr("asr_notes.two_agent_pipeline.build_inventory", lambda _: [asset])
+
+    def fake_extract(asset, output_dir, policy):
+        output_dir.mkdir(parents=True, exist_ok=True)
+        chunks = []
+        for index in (1, 2):
+            chunk_id = f"r-1-c{index:04d}"
+            path = output_dir / f"{chunk_id}.mp3"
+            path.write_bytes(b"audio")
+            chunks.append(
+                SizedChunk(
+                    recording_id="r-1",
+                    chunk_id=chunk_id,
+                    source=audio,
+                    path=path,
+                    start_ms=(index - 1) * 40_000,
+                    end_ms=index * 50_000,
+                )
+            )
+        return chunks
+
+    monkeypatch.setattr("asr_notes.two_agent_pipeline.extract_sized_chunks", fake_extract)
+
+    class FailingAsr:
+        model = "mimo-v2.5-asr"
+
+        def transcribe(self, path: Path) -> dict:
+            if "c0002" in path.name:
+                raise RuntimeError("provider failure")
+            return {"choices": [{"message": {"content": "第一片"}}]}
+
+    cleaner = FakeAgent(lambda *args: (_ for _ in ()).throw(AssertionError("cleaner called")))
+    writer = FakeAgent(lambda *args: (_ for _ in ()).throw(AssertionError("writer called")))
+    job = resolve_source_job(source, tmp_path)
+    job.output_path.parent.mkdir(parents=True)
+    job.output_path.write_text("旧笔记", encoding="utf-8")
+    settings = Settings(
+        workspace=job.product_dir,
+        mimo_api_key="mimo-test",
+        deepseek_api_key="deepseek-test",
+        asr_base_url="https://api.xiaomimimo.com/v1",
+        note_base_url="https://api.deepseek.com",
+        asr_model="mimo-v2.5-asr",
+        note_model="deepseek-v4-pro",
+        max_audio_chunk_minutes=5,
+        max_api_requests=20,
+    )
+
+    with pytest.raises(PipelineFailed, match="ASR failed"):
+        run_source_pipeline(
+            job,
+            settings,
+            clients=PipelineClients(
+                asr=FailingAsr(), cleaner=cleaner, writer=writer, note=FakeNoteClient(final_note())
+            ),
+        )
+
+    assert cleaner.calls == []
+    assert writer.calls == []
+    assert job.output_path.read_text(encoding="utf-8") == "旧笔记"

@@ -4,7 +4,7 @@ import hashlib
 import json
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol, TypeVar
 
@@ -18,14 +18,16 @@ from asr_notes.agent_models import (
 )
 from asr_notes.asr_client import AsrClient, RequestBudget
 from asr_notes.config import Settings
+from asr_notes.chunk_transcripts import ChunkTranscript, transcribe_sized_chunk
 from asr_notes.inventory import build_inventory
 from asr_notes.json_agent import JsonAgent
 from asr_notes.models import StructuredNote
 from asr_notes.note_client import NoteClient
 from asr_notes.render import render_markdown
 from asr_notes.source_job import SourceJob
+from asr_notes.size_chunks import ChunkPolicy, extract_sized_chunks
 from asr_notes.storage import atomic_write_json, read_json
-from asr_notes.transcribe import transcribe_recording
+from asr_notes.transcript_merge import merge_chunk_texts
 
 ModelT = TypeVar("ModelT", bound=BaseModel)
 
@@ -66,6 +68,7 @@ class RecordingTranscript:
     filename: str
     duration_ms: int
     text: str
+    review_flags: list[str] = field(default_factory=list)
 
 
 def _input_hash(stage: str, payload: object, identity: dict[str, str]) -> str:
@@ -166,9 +169,10 @@ def clean_recordings(
                 "preserve_all_paragraph_ids": True,
                 "do_not_use_external_knowledge": True,
             },
+            "source_review_flags": recording.review_flags,
         }
         result = _cached_agent_result(
-            workspace / "transcripts" / "clean" / f"{recording.recording_id}.json",
+            workspace / "cleaner" / f"{recording.recording_id}.json",
             CleanerResult,
             f"clean-{recording.recording_id}",
             payload,
@@ -176,7 +180,7 @@ def clean_recordings(
         )
         _validate_cleaner_result(result, {item["paragraph_id"] for item in raw_paragraphs})
         atomic_write_json(
-            workspace / "notes" / "handoffs" / f"{recording.recording_id}.json",
+            workspace / "handoffs" / f"{recording.recording_id}.json",
             result.handoff.model_dump(mode="json"),
         )
         results.append(result)
@@ -211,7 +215,7 @@ def build_outline(
 ) -> BatchOutline:
     payload = {"handoffs": [handoff.model_dump(mode="json") for handoff in handoffs]}
     result = _cached_agent_result(
-        workspace / "notes" / "outline.json",
+        workspace / "writer" / "outline.json",
         BatchOutline,
         "outline",
         payload,
@@ -259,7 +263,7 @@ def write_sections(
     paragraphs: dict[str, dict[str, str]],
     workspace: Path,
     agent: TypedAgent,
-    recording_evidence: dict[str, dict[str, Any]] | None = None,
+    recording_evidence: dict[str, list[dict[str, Any]]] | None = None,
 ) -> list[SectionDraft]:
     results: list[SectionDraft] = []
     for section in outline.sections:
@@ -277,9 +281,10 @@ def write_sections(
             "handoffs": _handoffs_for_section(handoffs, section_ids),
             "paragraphs": [paragraphs[item] for item in section.paragraph_ids],
             "evidence": [
-                recording_evidence[recording_id]
+                evidence
                 for recording_id in section.recording_ids
                 if recording_evidence is not None and recording_id in recording_evidence
+                for evidence in recording_evidence[recording_id]
             ],
             "requirements": {
                 "cite_only_supplied_evidence": True,
@@ -287,7 +292,7 @@ def write_sections(
             },
         }
         result = _cached_agent_result(
-            workspace / "notes" / "sections" / f"{section.section_id}.json",
+            workspace / "writer" / "sections" / f"{section.section_id}.json",
             SectionDraft,
             f"section-{section.section_id}",
             payload,
@@ -320,14 +325,16 @@ def assemble_note(
     return client.create_note("final", payload)
 
 
-def _default_clients(settings: Settings, budget: RequestBudget) -> PipelineClients:
+def _default_clients(
+    settings: Settings, budget: RequestBudget, review_dir: Path
+) -> PipelineClients:
     cleaner = JsonAgent(
         settings.deepseek_api_key,
         settings.note_model,
         settings.note_base_url,
         role="cleaner",
         prompt_version="cleaner-handoff-v1",
-        workspace=settings.workspace,
+        workspace=review_dir,
         budget=budget,
         instructions=CLEANER_INSTRUCTIONS,
     )
@@ -337,7 +344,7 @@ def _default_clients(settings: Settings, budget: RequestBudget) -> PipelineClien
         settings.note_base_url,
         role="writer",
         prompt_version="indexed-writer-v1",
-        workspace=settings.workspace,
+        workspace=review_dir,
         budget=budget,
         instructions=WRITER_INSTRUCTIONS,
     )
@@ -345,7 +352,7 @@ def _default_clients(settings: Settings, budget: RequestBudget) -> PipelineClien
         settings.deepseek_api_key,
         settings.note_model,
         settings.note_base_url,
-        settings.workspace,
+        review_dir / "final",
         budget=budget,
     )
     return PipelineClients(
@@ -363,71 +370,140 @@ def run_source_pipeline(
     clients: PipelineClients | None = None,
 ) -> Path:
     budget = RequestBudget(settings.max_api_requests)
-    active_clients = clients if clients is not None else _default_clients(settings, budget)
+    active_clients = (
+        clients
+        if clients is not None
+        else _default_clients(settings, budget, job.review_dir)
+    )
     assets = build_inventory(job.source_dir)
     if not assets:
         raise ValueError(f"no supported audio files found in {job.source_dir}")
     atomic_write_json(
-        job.workspace / "manifests" / "inventory.json",
+        job.product_dir / "inventory.json",
         [asset.model_dump(mode="json") for asset in assets],
     )
+    atomic_write_json(
+        job.log_dir / "pipeline-status.json",
+        {"batch": job.name, "stage": "chunking", "status": "running"},
+    )
 
-    recordings: list[RecordingTranscript] = []
+    transcripts_by_recording: dict[str, list[ChunkTranscript]] = {}
     evidence_segments: list[dict[str, Any]] = []
     errors: list[dict[str, str]] = []
+    manifest: list[dict[str, Any]] = []
+    policy = ChunkPolicy()
     for asset in assets:
         try:
-            segments = transcribe_recording(
-                asset,
-                job.workspace,
-                active_clients.asr,
-                budget,
-            )
-            segment = segments[0]
-            recordings.append(
-                RecordingTranscript(
-                    recording_id=asset.id,
-                    filename=asset.path.name,
-                    duration_ms=asset.duration_ms,
-                    text=segment.text_raw,
-                )
-            )
-            evidence_segments.extend(item.model_dump(mode="json") for item in segments)
+            chunks = extract_sized_chunks(asset, job.chunk_dir, policy)
         except Exception as error:
             errors.append(
                 {
                     "recording_id": asset.id,
                     "filename": asset.path.name,
+                    "chunk_id": "",
                     "error_type": type(error).__name__,
                     "message": str(error)[:500],
                 }
             )
-    atomic_write_json(job.workspace / "logs" / "transcription-errors.json", errors)
+            continue
+        for chunk in chunks:
+            manifest.append(
+                {
+                    "recording_id": asset.id,
+                    "filename": asset.path.name,
+                    "chunk_id": chunk.chunk_id,
+                    "start_ms": chunk.start_ms,
+                    "end_ms": chunk.end_ms,
+                    "path": str(chunk.path),
+                    "size_bytes": chunk.path.stat().st_size,
+                }
+            )
+            try:
+                transcript = transcribe_sized_chunk(
+                    job.name,
+                    asset.path.name,
+                    chunk,
+                    job.transcript_dir,
+                    active_clients.asr,
+                    budget,
+                )
+                transcripts_by_recording.setdefault(asset.id, []).append(transcript)
+                evidence_segments.append(
+                    {
+                        "recording_id": asset.id,
+                        "chunk_id": chunk.chunk_id,
+                        "segment_id": f"{chunk.chunk_id}-s0001",
+                        "start_ms": chunk.start_ms,
+                        "end_ms": chunk.end_ms,
+                        "speaker_id": "UNKNOWN",
+                        "text_raw": transcript.text,
+                        "confidence": None,
+                    }
+                )
+            except Exception as error:
+                errors.append(
+                    {
+                        "recording_id": asset.id,
+                        "filename": asset.path.name,
+                        "chunk_id": chunk.chunk_id,
+                        "error_type": type(error).__name__,
+                        "message": str(error)[:500],
+                    }
+                )
+    atomic_write_json(job.transcript_dir / "manifest.json", manifest)
+    atomic_write_json(job.log_dir / "transcription-errors.json", errors)
     if errors:
-        raise PipelineFailed(f"whole-recording ASR failed for {len(errors)} recording(s)")
+        atomic_write_json(
+            job.log_dir / "pipeline-status.json",
+            {"batch": job.name, "stage": "transcription", "status": "failed"},
+        )
+        raise PipelineFailed(f"chunk ASR failed for {len(errors)} chunk(s)")
 
-    cleaned = clean_recordings(recordings, job.workspace, active_clients.cleaner)
+    asset_by_id = {asset.id: asset for asset in assets}
+    recordings: list[RecordingTranscript] = []
+    for recording_id in sorted(transcripts_by_recording):
+        merged = merge_chunk_texts(transcripts_by_recording[recording_id])
+        asset = asset_by_id[recording_id]
+        recordings.append(
+            RecordingTranscript(
+                recording_id=recording_id,
+                filename=asset.path.name,
+                duration_ms=asset.duration_ms,
+                text=merged.text,
+                review_flags=merged.review_flags,
+            )
+        )
+    atomic_write_json(
+        job.log_dir / "pipeline-status.json",
+        {"batch": job.name, "stage": "agents", "status": "running"},
+    )
+
+    cleaned = clean_recordings(recordings, job.product_dir, active_clients.cleaner)
     handoffs = [result.handoff for result in cleaned]
     paragraphs = paragraph_index(cleaned)
-    outline = build_outline(handoffs, job.workspace, active_clients.writer)
-    evidence_by_recording = {
-        item["recording_id"]: item for item in evidence_segments
-    }
+    outline = build_outline(handoffs, job.product_dir, active_clients.writer)
+    evidence_by_recording: dict[str, list[dict[str, Any]]] = {}
+    for item in evidence_segments:
+        evidence_by_recording.setdefault(item["recording_id"], []).append(item)
     sections = write_sections(
         outline,
         handoffs,
         paragraphs,
-        job.workspace,
+        job.product_dir,
         active_clients.writer,
         evidence_by_recording,
     )
     note = assemble_note(outline, sections, evidence_segments, active_clients.note)
     atomic_write_json(
-        job.workspace / "notes" / "final" / "final.json",
+        job.product_dir / "writer" / "final.json",
         note.model_dump(mode="json"),
     )
     job.output_path.parent.mkdir(parents=True, exist_ok=True)
     temporary = job.output_path.with_suffix(".tmp")
     temporary.write_text(render_markdown(note), encoding="utf-8")
     os.replace(temporary, job.output_path)
+    atomic_write_json(
+        job.log_dir / "pipeline-status.json",
+        {"batch": job.name, "stage": "complete", "status": "complete"},
+    )
     return job.output_path

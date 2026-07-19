@@ -169,7 +169,6 @@ class NoteClient:
         fingerprint = self._fingerprint(stage, payload)
         atomic_write_json(
             self.workspace
-            / "notes"
             / "attempts"
             / f"{fingerprint}-{stage}-{role}-{index}.json",
             {
@@ -190,7 +189,7 @@ class NoteClient:
     ) -> None:
         fingerprint = self._fingerprint(stage, payload)
         atomic_write_json(
-            self.workspace / "notes" / "reviews" / f"{fingerprint}-{stage}.json",
+            self.workspace / "reviews" / f"{fingerprint}-{stage}.json",
             {
                 "provider": "deepseek",
                 "model": self.model,

@@ -93,8 +93,6 @@ class JsonAgent:
         digest = hashlib.sha256(f"{self.role}:{stage}".encode()).hexdigest()[:12]
         atomic_write_json(
             self.workspace
-            / "notes"
-            / "attempts"
             / self.role
             / f"{digest}-{stage}-{index}.json",
             {
