@@ -18,7 +18,11 @@ def asset(duration_ms: int = 3_000_000) -> AudioAsset:
 
 
 def test_plan_uses_thirty_second_overlap() -> None:
-    policy = ChunkPolicy(target_duration_ms=1_000_000, overlap_ms=30_000)
+    policy = ChunkPolicy(
+        target_duration_ms=1_000_000,
+        max_duration_ms=1_000_000,
+        overlap_ms=30_000,
+    )
 
     chunks = plan_sized_chunks(asset(), policy)
 
@@ -78,3 +82,13 @@ def test_default_policy_is_six_point_five_mib_and_thirty_seconds() -> None:
     assert policy.max_bytes == int(6.5 * 1024 * 1024)
     assert policy.overlap_ms == 30_000
     assert policy.bitrate_kbps == 48
+    assert policy.max_duration_ms == 12 * 60_000
+    assert policy.duration_ms == 12 * 60_000
+
+
+def test_duration_uses_smaller_of_size_and_time_limits() -> None:
+    size_limited = ChunkPolicy(max_bytes=1_000, max_duration_ms=720_000)
+    time_limited = ChunkPolicy(max_bytes=100_000_000, max_duration_ms=720_000)
+
+    assert size_limited.duration_ms < 720_000
+    assert time_limited.duration_ms == 720_000

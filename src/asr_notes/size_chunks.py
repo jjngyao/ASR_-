@@ -8,7 +8,7 @@ from typing import Callable
 from asr_notes.audio import AudioAsset
 
 MAX_CHUNK_BYTES = int(6.5 * 1024 * 1024)
-STRATEGY_VERSION = "size-6.5m-overlap-30s-v1"
+STRATEGY_VERSION = "size-6.5m-duration-12m-overlap-30s-v2"
 
 
 @dataclass(frozen=True)
@@ -17,17 +17,24 @@ class ChunkPolicy:
     overlap_ms: int = 30_000
     bitrate_kbps: int = 48
     sample_rate_hz: int = 16_000
+    max_duration_ms: int = 12 * 60_000
     target_duration_ms: int | None = None
     max_resize_attempts: int = 5
 
     @property
     def duration_ms(self) -> int:
-        if self.target_duration_ms is not None:
-            return self.target_duration_ms
-        return int(self.max_bytes * 8 / (self.bitrate_kbps * 1_000) * 1_000)
+        size_duration_ms = int(
+            self.max_bytes * 8 / (self.bitrate_kbps * 1_000) * 1_000
+        )
+        requested_ms = (
+            self.target_duration_ms
+            if self.target_duration_ms is not None
+            else size_duration_ms
+        )
+        return min(requested_ms, self.max_duration_ms)
 
     def validate(self) -> None:
-        if self.max_bytes <= 0 or self.bitrate_kbps <= 0:
+        if self.max_bytes <= 0 or self.bitrate_kbps <= 0 or self.max_duration_ms <= 0:
             raise ValueError("chunk size and bitrate must be positive")
         if self.overlap_ms < 0 or self.duration_ms <= self.overlap_ms:
             raise ValueError("target duration must exceed overlap")
