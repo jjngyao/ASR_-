@@ -56,7 +56,7 @@ def test_format_timestamp_supports_hours() -> None:
     assert format_timestamp(3_723_000) == "01:02:03"
 
 
-def test_render_markdown_contains_actions_and_evidence() -> None:
+def test_render_markdown_hides_all_evidence_indexes() -> None:
     output = render_markdown(sample_note())
 
     assert output.startswith("# 项目会议")
@@ -66,9 +66,13 @@ def test_render_markdown_contains_actions_and_evidence() -> None:
     assert "## 二、核心主题与内容表格" in output
     assert "### 2. 行动项" in output
     assert "整理测试名单 \\| 第一批" in output
-    assert "[r0001 00:01:00]" in output
+    assert "r0001" not in output
+    assert "r0001-c0001-s0001" not in output
+    assert "00:01:00" not in output
+    assert "| 任务 | 负责人 | 截止时间 |" in output
+    assert "| 任务 | 负责人 | 截止时间 | 来源 |" not in output
     assert "> ❗ **需复核**" in output
-    assert "### 2. 原始转写索引" in output
+    assert "原始转写索引" not in output
 
 
 def test_render_mind_map_includes_mermaid_and_readable_fallback() -> None:

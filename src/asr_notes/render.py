@@ -3,13 +3,7 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 
-from asr_notes.models import (
-    EvidenceRef,
-    MindMapNode,
-    NoteItem,
-    NoteTable,
-    StructuredNote,
-)
+from asr_notes.models import MindMapNode, NoteItem, NoteTable, StructuredNote
 
 
 def format_timestamp(milliseconds: int) -> str:
@@ -27,14 +21,8 @@ def _escape_table(value: str | None) -> str:
     return _normalize_text(value or "—").replace("|", "\\|")
 
 
-def _evidence_text(evidence: list[EvidenceRef]) -> str:
-    return "、".join(f"[{ref.recording_id} {format_timestamp(ref.start_ms)}]" for ref in evidence)
-
-
 def _bullet(item: NoteItem) -> str:
-    evidence = _evidence_text(item.evidence)
-    suffix = f" — {evidence}" if evidence else ""
-    return f"- {item.text}{suffix}"
+    return f"- {item.text}"
 
 
 def _safe_node_id(value: str) -> str:
@@ -93,16 +81,6 @@ def render_table(table: NoteTable) -> str:
     return "\n".join(lines)
 
 
-def _all_evidence(note: StructuredNote) -> set[tuple[str, str, int, int]]:
-    refs = [ref for item in note.items for ref in item.evidence]
-    refs.extend(ref for node in note.mind_map for ref in node.evidence)
-    refs.extend(ref for table in note.tables for row in table.rows for ref in row.evidence)
-    return {
-        (ref.recording_id, ref.segment_id, ref.start_ms, ref.end_ms)
-        for ref in refs
-    }
-
-
 def render_markdown(note: StructuredNote) -> str:
     by_kind: dict[str, list[NoteItem]] = defaultdict(list)
     for item in note.items:
@@ -149,34 +127,22 @@ def render_markdown(note: StructuredNote) -> str:
                     "",
                     "### 2. 行动项",
                     "",
-                    "| 任务 | 负责人 | 截止时间 | 来源 |",
-                    "|---|---|---|---|",
+                    "| 任务 | 负责人 | 截止时间 |",
+                    "|---|---|---|",
                 ]
             )
             for item in by_kind["action"]:
                 lines.append(
                     f"| {_escape_table(item.text)} | {_escape_table(item.owner)} | "
-                    f"{_escape_table(item.due_date)} | "
-                    f"{_escape_table(_evidence_text(item.evidence))} |"
+                    f"{_escape_table(item.due_date)} |"
                 )
 
     if by_kind["question"]:
         lines.extend(["", "## 四、分歧与未决问题", ""])
         lines.extend(_bullet(item) for item in by_kind["question"])
 
-    evidence = _all_evidence(note)
-    if note.review_flags or evidence:
+    if note.review_flags:
         lines.extend(["", "## 五、审核提示与证据索引", ""])
-        subsection = 1
-        if note.review_flags:
-            lines.extend(["> ❗ **需复核**"])
-            lines.extend(f"> - {flag}" for flag in note.review_flags)
-            subsection += 1
-        if evidence:
-            lines.extend(["", f"### {subsection}. 原始转写索引", ""])
-            for recording_id, segment_id, start_ms, end_ms in sorted(evidence):
-                lines.append(
-                    f"- [{recording_id} {format_timestamp(start_ms)}–"
-                    f"{format_timestamp(end_ms)}] `{segment_id}`"
-                )
+        lines.extend(["> ❗ **需复核**"])
+        lines.extend(f"> - {flag}" for flag in note.review_flags)
     return "\n".join(lines).rstrip() + "\n"
