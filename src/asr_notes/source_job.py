@@ -26,6 +26,16 @@ def validate_source_name(name: str) -> str:
     return name
 
 
+def next_note_output_path(notes_dir: Path, batch_name: str) -> Path:
+    base = notes_dir / f"{batch_name}笔记.md"
+    if not base.exists():
+        return base
+    index = 1
+    while (candidate := notes_dir / f"{batch_name}{index}笔记.md").exists():
+        index += 1
+    return candidate
+
+
 def resolve_source_job(source: Path, project_root: Path = Path(".")) -> SourceJob:
     root = project_root.resolve()
     data_root = (root / "data").resolve()
@@ -44,5 +54,5 @@ def resolve_source_job(source: Path, project_root: Path = Path(".")) -> SourceJo
         product_dir=product_dir,
         review_dir=workspace_root / "other" / "review" / name,
         log_dir=workspace_root / "other" / "logs" / name,
-        output_path=root / "feishu-notes" / f"{name}笔记.md",
+        output_path=next_note_output_path(root / "feishu-notes", name),
     )

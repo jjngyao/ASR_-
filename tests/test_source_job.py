@@ -17,6 +17,19 @@ def test_source_job_derives_workspace_and_output(tmp_path: Path) -> None:
     assert job.output_path == tmp_path / "feishu-notes" / "7.11-7.12笔记.md"
 
 
+def test_source_job_uses_next_copy_without_overwriting(tmp_path: Path) -> None:
+    source = tmp_path / "data" / "7.11-7.12-副本"
+    source.mkdir(parents=True)
+    notes = tmp_path / "feishu-notes"
+    notes.mkdir()
+    (notes / "7.11-7.12-副本笔记.md").write_text("旧", encoding="utf-8")
+    (notes / "7.11-7.12-副本1笔记.md").write_text("旧1", encoding="utf-8")
+
+    job = resolve_source_job(source, tmp_path)
+
+    assert job.output_path == notes / "7.11-7.12-副本2笔记.md"
+
+
 def test_source_job_derives_classified_workspace_paths(tmp_path: Path) -> None:
     source = tmp_path / "data" / "7.11-7.12"
     source.mkdir(parents=True)
