@@ -11,6 +11,15 @@ from asr_notes.agent_models import (
 )
 from asr_notes.audio import AudioAsset
 from asr_notes.config import Settings
+from asr_notes.course_models import (
+    ChapterDraft,
+    ChapterPlan,
+    ContentBlock,
+    CourseBlueprint,
+    CourseDocument,
+    CoursePart,
+    ScoredReview,
+)
 from asr_notes.models import EvidenceRef, NoteItem
 from asr_notes.models import MindMapNode, NoteTable, NoteTableRow, StructuredNote
 from asr_notes.source_job import resolve_source_job
@@ -24,9 +33,123 @@ from asr_notes.two_agent_pipeline import (
     clean_recordings,
     paragraph_index,
     run_source_pipeline,
+    run_course_generation,
     write_sections,
     _raw_paragraphs,
 )
+
+
+class FakeCourseClient:
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+        self.review_count = 0
+        self.planner_payload = None
+        self.chapter_payload = None
+        self.plan = ChapterPlan(
+            chapter_id="c01",
+            part_id="p01",
+            title="绝对评分法：统一标准",
+            learning_goal="理解评分",
+            source_section_ids=["s0001"],
+            required_topics=["绝对评分法"],
+            suggested_blocks=["definition"],
+        )
+
+    def plan_course(self, payload):
+        self.calls.append("plan")
+        self.planner_payload = payload
+        return CourseBlueprint(
+            title="评测课程",
+            audience="初学者",
+            parts=[CoursePart(part_id="p01", title="基础", goal="理解", chapter_ids=["c01"])],
+            chapters=[self.plan],
+            glossary_terms=["绝对评分法"],
+            comparison_topics=[],
+        )
+
+    def write_chapter(self, plan, source_payload):
+        self.calls.append("write:c01")
+        self.chapter_payload = source_payload
+        return ChapterDraft(
+            chapter_id="c01",
+            title=plan.title,
+            intro="导语",
+            blocks=[ContentBlock(kind="definition", title="定义", body=["解释"] )],
+            source_section_ids=["s0001"],
+        )
+
+    def review_chapter(self, plan, draft):
+        self.calls.append("review:c01")
+        self.review_count += 1
+        score = 70 if self.review_count == 1 else 85
+        return ScoredReview(score=score, critical_issues=[], revision_requests=["加深"] if score < 80 else [])
+
+    def revise_chapter(self, plan, draft, review):
+        self.calls.append("revise:c01")
+        return draft
+
+    def edit_course(self, blueprint, chapters):
+        self.calls.append("edit")
+        return CourseDocument(
+            title=blueprint.title,
+            audience=blueprint.audience,
+            parts=blueprint.parts,
+            chapters=chapters,
+            glossary=NoteTable(
+                title="重点术语速查表",
+                headers=["术语", "说明"],
+                rows=[NoteTableRow(cells=["绝对评分法", "统一量表"] )],
+            ),
+            comparisons=[],
+            review_checklist=["能够解释绝对评分法"],
+            quiz=["什么是绝对评分法？"],
+            practice_actions=["设计量表"],
+        )
+
+    def review_course(self, document):
+        self.calls.append("review:final")
+        return ScoredReview(score=90, critical_issues=[], revision_requests=[])
+
+    def revise_course(self, document, review):
+        self.calls.append("revise:final")
+        return document
+
+
+def test_course_generation_revises_only_failed_chapter_and_saves_artifacts(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "data" / "batch"
+    source.mkdir(parents=True)
+    job = resolve_source_job(source, tmp_path)
+    client = FakeCourseClient()
+    payload = {
+        "sections": [
+            {
+                "section_id": "s0001",
+                "title": "评测方法",
+                "paragraphs": [{"paragraph_id": "p1", "text": "完整清洗正文"}],
+            }
+        ]
+    }
+
+    document = run_course_generation(payload, client, job)
+
+    assert document.title == "评测课程"
+    assert client.calls == [
+        "plan",
+        "write:c01",
+        "review:c01",
+        "revise:c01",
+        "review:c01",
+        "edit",
+        "review:final",
+    ]
+    assert (job.product_dir / "planner" / "blueprint.json").exists()
+    assert (job.product_dir / "chapters" / "c01.json").exists()
+    assert (job.product_dir / "editor" / "final.json").exists()
+    assert (job.review_dir / "chapters" / "c01-review-0.json").exists()
+    assert "完整清洗正文" not in json.dumps(client.planner_payload, ensure_ascii=False)
+    assert "完整清洗正文" in json.dumps(client.chapter_payload, ensure_ascii=False)
 
 
 class FakeAgent:
@@ -318,7 +441,7 @@ def test_source_pipeline_creates_one_note_for_multiple_recordings(
             section_id="s0001", title="章节", summary=["摘要"], items=[], review_flags=[]
         )
 
-    note_client = FakeNoteClient(final_note())
+    course_client = FakeCourseClient()
     job = resolve_source_job(source, tmp_path)
     settings = Settings(
         workspace=job.workspace,
@@ -335,7 +458,7 @@ def test_source_pipeline_creates_one_note_for_multiple_recordings(
         asr=FakeAsr(),
         cleaner=FakeAgent(cleaner_handler),
         writer=FakeAgent(writer_handler),
-        note=note_client,
+        course=course_client,
     )
 
     output = run_source_pipeline(job, settings, clients=clients)
@@ -349,9 +472,11 @@ def test_source_pipeline_creates_one_note_for_multiple_recordings(
     assert len(transcript_files) == 4
     assert len(list((job.product_dir / "handoffs").glob("*.json"))) == 2
     assert (job.product_dir / "writer" / "outline.json").exists()
-    assert (job.product_dir / "writer" / "final.json").exists()
+    assert (job.product_dir / "planner" / "blueprint.json").exists()
+    assert (job.product_dir / "editor" / "final.json").exists()
     assert (job.log_dir / "transcription-errors.json").exists()
     assert len(list((tmp_path / "feishu-notes").glob("*.md"))) == 1
+    assert "清洗文本" in json.dumps(course_client.chapter_payload, ensure_ascii=False)
 
 
 def test_chunk_failure_preserves_old_note_and_skips_agents(monkeypatch, tmp_path: Path) -> None:

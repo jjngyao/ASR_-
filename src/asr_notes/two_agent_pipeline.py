@@ -18,6 +18,16 @@ from asr_notes.agent_models import (
 )
 from asr_notes.asr_client import AsrClient, RequestBudget
 from asr_notes.config import Settings
+from asr_notes.course_client import CourseClient
+from asr_notes.course_models import (
+    ChapterDraft,
+    ChapterPlan,
+    CourseBlueprint,
+    CourseDocument,
+    ScoredReview,
+)
+from asr_notes.course_quality import chapter_passes, validate_blueprint, validate_chapter
+from asr_notes.course_render import render_course_markdown
 from asr_notes.chunk_transcripts import (
     ChunkTranscript,
     ChunkTranscriptionTask,
@@ -26,7 +36,6 @@ from asr_notes.chunk_transcripts import (
 from asr_notes.inventory import build_inventory
 from asr_notes.json_agent import JsonAgent
 from asr_notes.models import StructuredNote
-from asr_notes.note_client import NoteClient
 from asr_notes.render import render_markdown
 from asr_notes.source_job import SourceJob
 from asr_notes.size_chunks import ChunkPolicy, extract_sized_chunks
@@ -54,6 +63,30 @@ class FinalNoteClient(Protocol):
     def create_note(self, stage: str, payload: object) -> StructuredNote: ...
 
 
+class CourseGenerationClient(Protocol):
+    def plan_course(self, payload: dict[str, object]) -> CourseBlueprint: ...
+
+    def write_chapter(
+        self, plan: ChapterPlan, source_payload: dict[str, object]
+    ) -> ChapterDraft: ...
+
+    def review_chapter(self, plan: ChapterPlan, draft: ChapterDraft) -> ScoredReview: ...
+
+    def revise_chapter(
+        self, plan: ChapterPlan, draft: ChapterDraft, review: ScoredReview
+    ) -> ChapterDraft: ...
+
+    def edit_course(
+        self, blueprint: CourseBlueprint, chapters: list[ChapterDraft]
+    ) -> CourseDocument: ...
+
+    def review_course(self, document: CourseDocument) -> ScoredReview: ...
+
+    def revise_course(
+        self, document: CourseDocument, review: ScoredReview
+    ) -> CourseDocument: ...
+
+
 class PipelineFailed(RuntimeError):
     pass
 
@@ -63,7 +96,8 @@ class PipelineClients:
     asr: Any
     cleaner: TypedAgent
     writer: TypedAgent
-    note: FinalNoteClient
+    note: FinalNoteClient | None = None
+    course: CourseGenerationClient | None = None
 
 
 @dataclass(frozen=True)
@@ -329,6 +363,120 @@ def assemble_note(
     return client.create_note("final", payload)
 
 
+def _source_sections(
+    payload: dict[str, object], source_section_ids: list[str]
+) -> dict[str, object]:
+    requested = set(source_section_ids)
+    sections = payload.get("sections", [])
+    if not isinstance(sections, list):
+        raise ValueError("course payload sections must be a list")
+    selected = [
+        section
+        for section in sections
+        if isinstance(section, dict) and section.get("section_id") in requested
+    ]
+    return {"sections": selected, "requirements": payload.get("requirements", {})}
+
+
+def _planning_payload(payload: dict[str, object]) -> dict[str, object]:
+    sections = payload.get("sections", [])
+    if not isinstance(sections, list):
+        raise ValueError("course payload sections must be a list")
+    compact_sections = []
+    for section in sections:
+        if not isinstance(section, dict):
+            continue
+        compact_sections.append(
+            {
+                key: value
+                for key, value in section.items()
+                if key not in {"paragraphs", "evidence", "items"}
+            }
+        )
+    return {
+        "sections": compact_sections,
+        "requirements": payload.get("requirements", {}),
+    }
+
+
+def _review_record(review: ScoredReview) -> dict[str, object]:
+    return review.model_dump(mode="json")
+
+
+def run_course_generation(
+    payload: dict[str, object], client: CourseGenerationClient, job: SourceJob
+) -> CourseDocument:
+    section_values = payload.get("sections", [])
+    if not isinstance(section_values, list):
+        raise ValueError("course payload sections must be a list")
+    source_section_ids = {
+        str(section["section_id"])
+        for section in section_values
+        if isinstance(section, dict) and "section_id" in section
+    }
+    blueprint = client.plan_course(_planning_payload(payload))
+    blueprint_errors = validate_blueprint(blueprint, source_section_ids)
+    if blueprint_errors:
+        raise PipelineFailed("; ".join(blueprint_errors))
+    atomic_write_json(
+        job.product_dir / "planner" / "blueprint.json",
+        blueprint.model_dump(mode="json"),
+    )
+
+    chapters: list[ChapterDraft] = []
+    for plan in blueprint.chapters:
+        draft = client.write_chapter(plan, _source_sections(payload, plan.source_section_ids))
+        for attempt in range(3):
+            structural_errors = validate_chapter(plan, draft)
+            review = (
+                ScoredReview(
+                    score=0,
+                    critical_issues=structural_errors,
+                    revision_requests=[],
+                )
+                if structural_errors
+                else client.review_chapter(plan, draft)
+            )
+            atomic_write_json(
+                job.review_dir
+                / "chapters"
+                / f"{plan.chapter_id}-review-{attempt}.json",
+                _review_record(review),
+            )
+            if not structural_errors and chapter_passes(review):
+                break
+            if attempt == 2:
+                raise PipelineFailed(f"chapter review failed: {plan.chapter_id}")
+            draft = client.revise_chapter(plan, draft, review)
+        atomic_write_json(
+            job.product_dir / "chapters" / f"{plan.chapter_id}.json",
+            draft.model_dump(mode="json"),
+        )
+        chapters.append(draft)
+
+    document = client.edit_course(blueprint, chapters)
+    expected_chapters = {plan.chapter_id for plan in blueprint.chapters}
+    actual_chapters = {chapter.chapter_id for chapter in document.chapters}
+    if actual_chapters != expected_chapters:
+        raise PipelineFailed("edited course must contain every planned chapter exactly once")
+    for attempt in range(3):
+        review = client.review_course(document)
+        atomic_write_json(
+            job.review_dir / "final" / f"course-review-{attempt}.json",
+            _review_record(review),
+        )
+        if chapter_passes(review):
+            break
+        if attempt == 2:
+            raise PipelineFailed("final course review failed")
+        document = client.revise_course(document, review)
+    atomic_write_json(
+        job.product_dir / "editor" / "final.json",
+        document.model_dump(mode="json"),
+    )
+    return document
+
+
 def _default_clients(
     settings: Settings, budget: RequestBudget, review_dir: Path
 ) -> PipelineClients:
@@ -352,18 +500,18 @@ def _default_clients(
         budget=budget,
         instructions=WRITER_INSTRUCTIONS,
     )
-    note = NoteClient(
+    course = CourseClient(
         settings.deepseek_api_key,
         settings.note_model,
         settings.note_base_url,
-        review_dir / "final",
+        review_dir / "course",
         budget=budget,
     )
     return PipelineClients(
         asr=AsrClient(settings.mimo_api_key, settings.asr_model, settings.asr_base_url),
         cleaner=cleaner,
         writer=writer,
-        note=note,
+        course=course,
     )
 
 
@@ -495,14 +643,42 @@ def run_source_pipeline(
         active_clients.writer,
         evidence_by_recording,
     )
-    note = assemble_note(outline, sections, evidence_segments, active_clients.note)
-    atomic_write_json(
-        job.product_dir / "writer" / "final.json",
-        note.model_dump(mode="json"),
-    )
+    section_drafts = {section.section_id: section for section in sections}
+    course_sections = []
+    for section in outline.sections:
+        draft = section_drafts[section.section_id]
+        course_sections.append(
+            {
+                **draft.model_dump(mode="json"),
+                "purpose": section.purpose,
+                "recording_ids": section.recording_ids,
+                "paragraphs": [paragraphs[item] for item in section.paragraph_ids],
+            }
+        )
+    final_payload: dict[str, object] = {
+        "outline": outline.model_dump(mode="json"),
+        "sections": course_sections,
+        "requirements": {
+            "reference_style": "第二周（1）笔记",
+            "one_combined_note": True,
+            "allow_marked_general_extensions": True,
+        },
+    }
+    if active_clients.course is not None:
+        document = run_course_generation(final_payload, active_clients.course, job)
+        markdown = render_course_markdown(document)
+    elif active_clients.note is not None:
+        note = assemble_note(outline, sections, evidence_segments, active_clients.note)
+        atomic_write_json(
+            job.product_dir / "writer" / "final.json",
+            note.model_dump(mode="json"),
+        )
+        markdown = render_markdown(note)
+    else:
+        raise ValueError("pipeline requires a course or legacy note client")
     job.output_path.parent.mkdir(parents=True, exist_ok=True)
     temporary = job.output_path.with_suffix(".tmp")
-    temporary.write_text(render_markdown(note), encoding="utf-8")
+    temporary.write_text(markdown, encoding="utf-8")
     os.replace(temporary, job.output_path)
     atomic_write_json(
         job.log_dir / "pipeline-status.json",
