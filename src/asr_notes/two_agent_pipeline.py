@@ -403,6 +403,34 @@ def _review_record(review: ScoredReview) -> dict[str, object]:
     return review.model_dump(mode="json")
 
 
+def _resume_enabled(job: SourceJob) -> bool:
+    status_path = job.log_dir / "pipeline-status.json"
+    if not status_path.exists():
+        return False
+    status = read_json(status_path)
+    if "resume" in status:
+        return bool(status["resume"])
+    return status.get("status") != "complete"
+
+
+def _passed_cached_chapter(
+    job: SourceJob, plan: ChapterPlan
+) -> ChapterDraft | None:
+    chapter_path = job.product_dir / "chapters" / f"{plan.chapter_id}.json"
+    review_paths = sorted(
+        (job.review_dir / "chapters").glob(f"{plan.chapter_id}-review-*.json"),
+        key=lambda path: path.stat().st_mtime,
+        reverse=True,
+    )
+    if not chapter_path.exists() or not review_paths:
+        return None
+    draft = ChapterDraft.model_validate(read_json(chapter_path))
+    review = ScoredReview.model_validate(read_json(review_paths[0]))
+    if validate_chapter(plan, draft) or not chapter_passes(review):
+        return None
+    return draft
+
+
 def run_course_generation(
     payload: dict[str, object], client: CourseGenerationClient, job: SourceJob
 ) -> CourseDocument:
@@ -414,7 +442,13 @@ def run_course_generation(
         for section in section_values
         if isinstance(section, dict) and "section_id" in section
     }
-    blueprint = client.plan_course(_planning_payload(payload))
+    blueprint_path = job.product_dir / "planner" / "blueprint.json"
+    resume = _resume_enabled(job)
+    blueprint = (
+        CourseBlueprint.model_validate(read_json(blueprint_path))
+        if resume and blueprint_path.exists()
+        else client.plan_course(_planning_payload(payload))
+    )
     blueprint_errors = validate_blueprint(blueprint, source_section_ids)
     if blueprint_errors:
         raise PipelineFailed("; ".join(blueprint_errors))
@@ -425,6 +459,10 @@ def run_course_generation(
 
     chapters: list[ChapterDraft] = []
     for plan in blueprint.chapters:
+        cached_draft = _passed_cached_chapter(job, plan) if resume else None
+        if cached_draft is not None:
+            chapters.append(cached_draft)
+            continue
         draft = client.write_chapter(plan, _source_sections(payload, plan.source_section_ids))
         for attempt in range(3):
             structural_errors = validate_chapter(plan, draft)
@@ -530,6 +568,11 @@ def run_source_pipeline(
     assets = build_inventory(job.source_dir)
     if not assets:
         raise ValueError(f"no supported audio files found in {job.source_dir}")
+    previous_status_path = job.log_dir / "pipeline-status.json"
+    previous_status = (
+        read_json(previous_status_path) if previous_status_path.exists() else {}
+    )
+    resume_agents = previous_status.get("status") not in {None, "complete"}
     atomic_write_json(
         job.product_dir / "inventory.json",
         [asset.model_dump(mode="json") for asset in assets],
@@ -625,7 +668,12 @@ def run_source_pipeline(
         )
     atomic_write_json(
         job.log_dir / "pipeline-status.json",
-        {"batch": job.name, "stage": "agents", "status": "running"},
+        {
+            "batch": job.name,
+            "stage": "agents",
+            "status": "running",
+            "resume": resume_agents,
+        },
     )
 
     cleaned = clean_recordings(recordings, job.product_dir, active_clients.cleaner)

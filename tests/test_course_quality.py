@@ -67,6 +67,22 @@ def test_chapter_rejects_unmarked_extension() -> None:
     assert "extension block must be titled: 💡 拓展知识" in validate_chapter(plan(), chapter)
 
 
+def test_chapter_accepts_descriptive_marked_extension_title() -> None:
+    chapter = draft().model_copy(
+        update={
+            "blocks": [
+                ContentBlock(
+                    kind="extension",
+                    title="💡 拓展知识：多模态产品案例",
+                    body=["外部通用案例"],
+                )
+            ]
+        }
+    )
+
+    assert validate_chapter(plan(), chapter) == []
+
+
 def test_review_fails_below_eighty_or_with_critical_issue() -> None:
     assert not chapter_passes(
         ScoredReview(score=79, critical_issues=[], revision_requests=[])

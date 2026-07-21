@@ -152,6 +152,45 @@ def test_course_generation_revises_only_failed_chapter_and_saves_artifacts(
     assert "完整清洗正文" in json.dumps(client.chapter_payload, ensure_ascii=False)
 
 
+def test_course_generation_resumes_validated_blueprint_and_passed_chapter(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "data" / "batch"
+    source.mkdir(parents=True)
+    job = resolve_source_job(source, tmp_path)
+    client = FakeCourseClient()
+    blueprint = client.plan_course({"sections": [{"section_id": "s0001"}]})
+    client.calls.clear()
+    chapter = client.write_chapter(blueprint.chapters[0], {"sections": []})
+    client.calls.clear()
+    job.log_dir.mkdir(parents=True, exist_ok=True)
+    (job.log_dir / "pipeline-status.json").write_text(
+        json.dumps({"batch": "batch", "stage": "agents", "status": "running"}),
+        encoding="utf-8",
+    )
+    (job.product_dir / "planner").mkdir(parents=True, exist_ok=True)
+    (job.product_dir / "planner" / "blueprint.json").write_text(
+        blueprint.model_dump_json(), encoding="utf-8"
+    )
+    (job.product_dir / "chapters").mkdir(parents=True, exist_ok=True)
+    (job.product_dir / "chapters" / "c01.json").write_text(
+        chapter.model_dump_json(), encoding="utf-8"
+    )
+    (job.review_dir / "chapters").mkdir(parents=True, exist_ok=True)
+    (job.review_dir / "chapters" / "c01-review-0.json").write_text(
+        ScoredReview(score=85, critical_issues=[], revision_requests=[]).model_dump_json(),
+        encoding="utf-8",
+    )
+
+    run_course_generation(
+        {"sections": [{"section_id": "s0001", "title": "评测方法"}]},
+        client,
+        job,
+    )
+
+    assert client.calls == ["edit", "review:final"]
+
+
 class FakeAgent:
     def __init__(self, handler) -> None:
         self.handler = handler

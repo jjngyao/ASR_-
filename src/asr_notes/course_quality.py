@@ -47,7 +47,7 @@ def validate_chapter(plan: ChapterPlan, draft: ChapterDraft) -> list[str]:
     for section_id in sorted(unknown_sources):
         errors.append(f"chapter references unplanned source section: {section_id}")
     for block in draft.blocks:
-        if block.kind == "extension" and block.title != "💡 拓展知识":
+        if block.kind == "extension" and not block.title.startswith("💡 拓展知识"):
             errors.append("extension block must be titled: 💡 拓展知识")
     if draft.mermaid:
         first_line = draft.mermaid.strip().splitlines()[0].strip()
