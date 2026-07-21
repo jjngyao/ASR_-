@@ -53,7 +53,13 @@ def validate_chapter(plan: ChapterPlan, draft: ChapterDraft) -> list[str]:
         first_line = draft.mermaid.strip().splitlines()[0].strip()
         if first_line == "mindmap":
             errors.append("mindmap is forbidden")
-        elif first_line not in {"flowchart TD", "flowchart LR", "sequenceDiagram"}:
+        elif first_line not in {
+            "flowchart TD",
+            "flowchart LR",
+            "graph TD",
+            "graph LR",
+            "sequenceDiagram",
+        }:
             errors.append("unsupported mermaid diagram type")
     visible = "\n".join(
         [draft.title, draft.intro]

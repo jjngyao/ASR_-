@@ -83,6 +83,11 @@ def test_chapter_accepts_descriptive_marked_extension_title() -> None:
     assert validate_chapter(plan(), chapter) == []
 
 
+def test_chapter_accepts_graph_alias_for_flowchart() -> None:
+    assert validate_chapter(plan(), draft(mermaid="graph TD\n A[输入] --> B[输出]")) == []
+    assert validate_chapter(plan(), draft(mermaid="graph LR\n A[输入] --> B[输出]")) == []
+
+
 def test_review_fails_below_eighty_or_with_critical_issue() -> None:
     assert not chapter_passes(
         ScoredReview(score=79, critical_issues=[], revision_requests=[])
