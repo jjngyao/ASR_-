@@ -102,15 +102,19 @@ def test_render_places_a_focused_mermaid_diagram_after_each_knowledge_point() ->
             "items": [],
             "review_flags": [],
             "knowledge_sections": [
-                {
-                    "title": "向量空间",
-                    "paragraphs": ["词语会被放入高维向量空间。"],
+                    {
+                        "title": "向量空间",
+                        "summary": "词语关系的表示空间。",
+                        "paragraphs": ["词语会被放入高维向量空间。"],
+                        "extensions": ["距离", "方向"],
                     "mermaid": "flowchart TD\n  A[向量空间] --> B[距离]\n  A --> C[方向]",
                     "evidence": [],
                 },
-                {
-                    "title": "模型生成流程",
-                    "paragraphs": ["模型根据上下文逐步预测。"],
+                    {
+                        "title": "模型生成流程",
+                        "summary": "根据上下文逐步完成预测。",
+                        "paragraphs": ["模型根据上下文逐步预测。"],
+                        "extensions": ["输入", "预测"],
                     "mermaid": "sequenceDiagram\n  participant U as 输入\n  participant M as 模型\n  U->>M: 上下文",
                     "evidence": [],
                 },
@@ -120,8 +124,14 @@ def test_render_places_a_focused_mermaid_diagram_after_each_knowledge_point() ->
 
     output = render_markdown(note)
 
-    assert "### 1. 向量空间\n\n词语会被放入高维向量空间。\n\n```mermaid\nflowchart TD" in output
-    assert "### 2. 模型生成流程\n\n模型根据上下文逐步预测。\n\n```mermaid\nsequenceDiagram" in output
+    assert "### 1. 向量空间" in output
+    assert "> 📌 **简单概括**：词语关系的表示空间。" in output
+    assert "词语会被放入高维向量空间。" in output
+    assert "```mermaid\nflowchart TD" in output
+    assert "### 2. 模型生成流程" in output
+    assert "> 📌 **简单概括**：根据上下文逐步完成预测。" in output
+    assert "模型根据上下文逐步预测。" in output
+    assert "```mermaid\nsequenceDiagram" in output
     assert "mindmap" not in output
 
 
@@ -160,3 +170,43 @@ def test_render_sanitizes_evidence_ids_embedded_by_the_model() -> None:
     assert "请人工复核相邻切片" in output
     assert "对应段落" in output
     assert "质量不佳" in output
+
+
+def test_render_knowledge_point_with_summary_explanation_and_extension_table() -> None:
+    note = StructuredNote.model_validate(
+        {
+            "title": "评测方法",
+            "summary": [],
+            "items": [],
+            "review_flags": [],
+            "knowledge_sections": [
+                {
+                    "title": "绝对评分法",
+                    "summary": "按照固定标准独立评价单个结果。",
+                    "paragraphs": ["评分时不与其他模型结果直接比较。", "可使用分数或二值结论。"],
+                    "extensions": ["评分标准", "分值区间", "二值判断", "适用场景"],
+                    "extension_table": {
+                        "title": "绝对评分法拓展",
+                        "headers": ["附属知识", "说明"],
+                        "rows": [
+                            {"cells": ["评分标准", "预先定义判断规则"], "evidence": []},
+                            {"cells": ["二值判断", "使用是或否判断"], "evidence": []},
+                        ],
+                    },
+                    "mermaid": "flowchart TD\n  A[单个结果] --> B[固定标准]",
+                    "evidence": [],
+                }
+            ],
+        }
+    )
+
+    output = render_markdown(note)
+
+    assert "### 1. 绝对评分法" in output
+    assert "> 📌 **简单概括**：按照固定标准独立评价单个结果。" in output
+    assert "**概念解释**" in output
+    assert "评分时不与其他模型结果直接比较。" in output
+    assert "**拓展知识点**" in output
+    assert "| 附属知识 | 说明 |" in output
+    assert "- 评分标准" not in output
+    assert output.index("**概念解释**") < output.index("**拓展知识点**") < output.index("```mermaid")

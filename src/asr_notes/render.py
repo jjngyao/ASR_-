@@ -107,7 +107,25 @@ def render_knowledge_sections(note: StructuredNote) -> list[str]:
     lines = ["", "## 一、核心知识点"]
     for index, section in enumerate(note.knowledge_sections, start=1):
         lines.extend(["", f"### {index}. {_display_text(section.title)}", ""])
-        lines.extend(_display_text(paragraph) for paragraph in section.paragraphs)
+        lines.append(f"> 📌 **简单概括**：{_display_text(section.summary)}")
+        lines.extend(["", "**概念解释**", ""])
+        for paragraph in section.paragraphs:
+            lines.extend([_display_text(paragraph), ""])
+        lines.extend(["**拓展知识点**", ""])
+        if section.extension_table is not None:
+            table = section.extension_table
+            lines.extend(
+                [
+                    f"| {' | '.join(_escape_table(header) for header in table.headers)} |",
+                    f"| {' | '.join('---' for _ in table.headers)} |",
+                ]
+            )
+            for row in table.rows:
+                lines.append(f"| {' | '.join(_escape_table(cell) for cell in row.cells)} |")
+        elif section.extensions:
+            lines.extend(f"- {_display_text(item)}" for item in section.extensions)
+        else:
+            lines.append("- 本次录音未提供额外拓展内容。")
         lines.extend(["", "```mermaid", _display_text(section.mermaid.strip()), "```"])
     return lines
 

@@ -40,6 +40,14 @@ def _validate_knowledge_sections(note: StructuredNote) -> list[str]:
     errors: list[str] = []
     allowed_starts = ("flowchart TD", "flowchart LR", "sequenceDiagram")
     for section in note.knowledge_sections:
+        if not section.summary.strip():
+            errors.append(f"knowledge section '{section.title}' requires a simple summary")
+        if not any(paragraph.strip() for paragraph in section.paragraphs):
+            errors.append(f"knowledge section '{section.title}' requires a concept explanation")
+        if len(section.extensions) >= 4 and section.extension_table is None:
+            errors.append(
+                f"knowledge section '{section.title}' requires an extension table for 4 or more items"
+            )
         mermaid = section.mermaid.strip()
         if not mermaid:
             errors.append(f"knowledge section '{section.title}' requires a Mermaid diagram")

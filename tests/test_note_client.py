@@ -63,7 +63,9 @@ def final_note(title: str = "总笔记") -> StructuredNote:
         knowledge_sections=[
             KnowledgeSection(
                 title="核心主题",
+                summary="方案已经确认。",
                 paragraphs=["方案已经确认。"],
+                extensions=["确认范围"],
                 mermaid="flowchart TD\n  A[方案] --> B[确认]",
                 evidence=[evidence()],
             )
@@ -132,6 +134,14 @@ def test_final_prompt_requires_focused_diagrams_and_hides_evidence(tmp_path: Pat
     assert "flowchart TD" in prompt
     assert "sequenceDiagram" in prompt
     assert "最终文档不得展示录音 ID" in prompt
+    assert "绝对评分法、GSB评分法、二值判断法" in prompt
+    assert "分别拆成独立知识点" in prompt
+    assert "summary" in prompt
+    assert "extensions 达到 4 项" in prompt
+
+    review_prompt = completions.calls[1]["messages"][0]["content"]
+    assert "知识点粒度" in review_prompt
+    assert "4 项以上拓展" in review_prompt
 
 
 def test_invalid_note_is_repaired_at_most_twice(tmp_path: Path) -> None:

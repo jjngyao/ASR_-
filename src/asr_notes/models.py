@@ -64,7 +64,10 @@ class NoteTable(BaseModel):
 
 class KnowledgeSection(BaseModel):
     title: str
+    summary: str = ""
     paragraphs: list[str]
+    extensions: list[str] = Field(default_factory=list)
+    extension_table: NoteTable | None = None
     mermaid: str
     evidence: list[EvidenceRef] = Field(default_factory=list)
 

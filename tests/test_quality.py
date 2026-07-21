@@ -157,3 +157,56 @@ def test_knowledge_section_rejects_missing_diagram_and_mindmap() -> None:
 
     assert "knowledge section '无图' requires a Mermaid diagram" in errors
     assert "knowledge section '旧式图' uses forbidden mindmap syntax" in errors
+
+
+def test_knowledge_section_requires_summary_and_explanation() -> None:
+    note = StructuredNote.model_validate(
+        {
+            "title": "标题",
+            "summary": [],
+            "items": [],
+            "review_flags": [],
+            "knowledge_sections": [
+                {
+                    "title": "绝对评分法",
+                    "summary": "",
+                    "paragraphs": [],
+                    "extensions": [],
+                    "mermaid": "flowchart TD\n  A[输入] --> B[评分]",
+                    "evidence": [],
+                }
+            ],
+            "tables": [{"title": "表", "headers": ["项"], "rows": []}],
+        }
+    )
+
+    errors = validate_structured_note(note, payload_with_segment(), require_visuals=True)
+
+    assert "knowledge section '绝对评分法' requires a simple summary" in errors
+    assert "knowledge section '绝对评分法' requires a concept explanation" in errors
+
+
+def test_four_or_more_extensions_require_a_table() -> None:
+    note = StructuredNote.model_validate(
+        {
+            "title": "标题",
+            "summary": [],
+            "items": [],
+            "review_flags": [],
+            "knowledge_sections": [
+                {
+                    "title": "GSB评分法",
+                    "summary": "用于比较两个结果。",
+                    "paragraphs": ["通过更好、相同、更差三个结果进行判断。"],
+                    "extensions": ["G", "S", "B", "适用场景"],
+                    "mermaid": "flowchart TD\n  A[比较] --> B[GSB]",
+                    "evidence": [],
+                }
+            ],
+            "tables": [{"title": "表", "headers": ["项"], "rows": []}],
+        }
+    )
+
+    errors = validate_structured_note(note, payload_with_segment(), require_visuals=True)
+
+    assert "knowledge section 'GSB评分法' requires an extension table for 4 or more items" in errors
