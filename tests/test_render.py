@@ -73,6 +73,7 @@ def test_render_markdown_hides_all_evidence_indexes() -> None:
     assert "| 任务 | 负责人 | 截止时间 | 来源 |" not in output
     assert "> ❗ **需复核**" in output
     assert "原始转写索引" not in output
+    assert "证据索引" not in output
 
 
 def test_render_mind_map_includes_mermaid_and_readable_fallback() -> None:
@@ -122,3 +123,40 @@ def test_render_places_a_focused_mermaid_diagram_after_each_knowledge_point() ->
     assert "### 1. 向量空间\n\n词语会被放入高维向量空间。\n\n```mermaid\nflowchart TD" in output
     assert "### 2. 模型生成流程\n\n模型根据上下文逐步预测。\n\n```mermaid\nsequenceDiagram" in output
     assert "mindmap" not in output
+
+
+def test_render_sanitizes_evidence_ids_embedded_by_the_model() -> None:
+    note = StructuredNote.model_validate(
+        {
+            "title": "课程笔记",
+            "summary": ["摘要来自 r-5ac680bfa07a-c0001-s0001"],
+            "items": [
+                {
+                    "kind": "question",
+                    "text": "复核 [r-5ac680bfa07a 00:01:00]",
+                    "evidence": [],
+                }
+            ],
+            "review_flags": [
+                "未可靠识别重叠文本，请人工复核 r-5ac680bfa07a-c0001 → r-5ac680bfa07a-c0002",
+                "r-6b8cb9a3684c:p0005 质量不佳，需要检查",
+            ],
+            "knowledge_sections": [
+                {
+                    "title": "知识点",
+                    "paragraphs": ["正文 r-5ac680bfa07a-c0001-s0001"],
+                    "mermaid": "flowchart TD\n  A[开始] --> B[结束]",
+                    "evidence": [],
+                }
+            ],
+        }
+    )
+
+    output = render_markdown(note)
+
+    assert "r-" not in output
+    assert "00:01:00" not in output
+    assert ":p0005" not in output
+    assert "请人工复核相邻切片" in output
+    assert "对应段落" in output
+    assert "质量不佳" in output

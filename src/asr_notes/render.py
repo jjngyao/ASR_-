@@ -17,12 +17,34 @@ def _normalize_text(value: str) -> str:
     return " ".join(value.split())
 
 
+def _display_text(value: str) -> str:
+    value = re.sub(
+        r"\s*r-[0-9a-f]{12}-c\d{4}\s*[→➜>-]+\s*r-[0-9a-f]{12}-c\d{4}",
+        "相邻切片",
+        value,
+        flags=re.IGNORECASE,
+    )
+    value = re.sub(
+        r"\[r-[0-9a-f]{12}(?:-c\d{4}(?:-s\d{4})?)?\s+\d{2}:\d{2}:\d{2}"
+        r"(?:\s*[–—-]\s*\d{2}:\d{2}:\d{2})?\]",
+        "对应片段",
+        value,
+        flags=re.IGNORECASE,
+    )
+    value = re.sub(r"r-[0-9a-f]{12}:p\d{4}", "对应段落", value, flags=re.IGNORECASE)
+    value = re.sub(
+        r"r-[0-9a-f]{12}-c\d{4}-s\d{4}", "对应片段", value, flags=re.IGNORECASE
+    )
+    value = re.sub(r"r-[0-9a-f]{12}-c\d{4}", "对应切片", value, flags=re.IGNORECASE)
+    return re.sub(r"r-[0-9a-f]{12}", "对应录音", value, flags=re.IGNORECASE)
+
+
 def _escape_table(value: str | None) -> str:
-    return _normalize_text(value or "—").replace("|", "\\|")
+    return _normalize_text(_display_text(value or "—")).replace("|", "\\|")
 
 
 def _bullet(item: NoteItem) -> str:
-    return f"- {item.text}"
+    return f"- {_display_text(item.text)}"
 
 
 def _safe_node_id(value: str) -> str:
@@ -44,7 +66,7 @@ def render_mind_map(nodes: list[MindMapNode]) -> str:
     lines = ["```mermaid", "mindmap"]
 
     def visit(node: MindMapNode, depth: int) -> None:
-        label = _normalize_text(node.label).replace('"', "'")
+        label = _normalize_text(_display_text(node.label)).replace('"', "'")
         lines.append(f"{'  ' * depth}{_safe_node_id(node.id)}[\"{label}\"]")
         for child in children.get(node.id, []):
             visit(child, depth + 1)
@@ -60,7 +82,7 @@ def render_mind_map_fallback(nodes: list[MindMapNode]) -> str:
     lines: list[str] = []
 
     def visit(node: MindMapNode, depth: int) -> None:
-        lines.append(f"{'  ' * depth}- {_normalize_text(node.label)}")
+        lines.append(f"{'  ' * depth}- {_normalize_text(_display_text(node.label))}")
         for child in children.get(node.id, []):
             visit(child, depth + 1)
 
@@ -84,9 +106,9 @@ def render_table(table: NoteTable) -> str:
 def render_knowledge_sections(note: StructuredNote) -> list[str]:
     lines = ["", "## 一、核心知识点"]
     for index, section in enumerate(note.knowledge_sections, start=1):
-        lines.extend(["", f"### {index}. {section.title}", ""])
-        lines.extend(section.paragraphs)
-        lines.extend(["", "```mermaid", section.mermaid.strip(), "```"])
+        lines.extend(["", f"### {index}. {_display_text(section.title)}", ""])
+        lines.extend(_display_text(paragraph) for paragraph in section.paragraphs)
+        lines.extend(["", "```mermaid", _display_text(section.mermaid.strip()), "```"])
     return lines
 
 
@@ -95,10 +117,11 @@ def render_markdown(note: StructuredNote) -> str:
     for item in note.items:
         by_kind[item.kind].append(item)
 
-    lines = [f"# {note.title}", "", f"> 主题：{note.title}"]
+    title = _display_text(note.title)
+    lines = [f"# {title}", "", f"> 主题：{title}"]
     if note.summary:
         lines.extend(["", "> 📌 **核心摘要**"])
-        lines.extend(f"> - {summary}" for summary in note.summary)
+        lines.extend(f"> - {_display_text(summary)}" for summary in note.summary)
 
     if note.knowledge_sections:
         lines.extend(render_knowledge_sections(note))
@@ -153,7 +176,7 @@ def render_markdown(note: StructuredNote) -> str:
         lines.extend(_bullet(item) for item in by_kind["question"])
 
     if note.review_flags:
-        lines.extend(["", "## 五、审核提示与证据索引", ""])
+        lines.extend(["", "## 五、审核提示", ""])
         lines.extend(["> ❗ **需复核**"])
-        lines.extend(f"> - {flag}" for flag in note.review_flags)
+        lines.extend(f"> - {_display_text(flag)}" for flag in note.review_flags)
     return "\n".join(lines).rstrip() + "\n"
