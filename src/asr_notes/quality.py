@@ -7,6 +7,16 @@ from asr_notes.models import EvidenceRef, StructuredNote
 REQUIRES_EVIDENCE = {"fact", "decision", "action"}
 
 
+def _input_section_ids(payload: object) -> set[str]:
+    if not isinstance(payload, dict) or not isinstance(payload.get("sections"), list):
+        return set()
+    return {
+        str(section["section_id"])
+        for section in payload["sections"]
+        if isinstance(section, dict) and section.get("section_id")
+    }
+
+
 def _evidence_index(value: Any) -> dict[str, tuple[str | None, int, int]]:
     index: dict[str, tuple[str | None, int, int]] = {}
 
@@ -106,6 +116,18 @@ def validate_structured_note(
         errors.append("final note requires at least one knowledge section")
     if require_visuals and not note.tables:
         errors.append("final note requires at least one table")
+
+    if require_visuals:
+        input_sections = _input_section_ids(payload)
+        covered_sections = {
+            section_id
+            for section in note.knowledge_sections
+            for section_id in section.source_section_ids
+        }
+        for section_id in sorted(input_sections - covered_sections):
+            errors.append(f"final note does not cover input section: {section_id}")
+        for section_id in sorted(covered_sections - input_sections):
+            errors.append(f"knowledge section references unknown input section: {section_id}")
 
     errors.extend(_validate_mind_map(note))
     errors.extend(_validate_knowledge_sections(note))

@@ -69,6 +69,7 @@ class KnowledgeSection(BaseModel):
     extensions: list[str] = Field(default_factory=list)
     extension_table: NoteTable | None = None
     mermaid: str
+    source_section_ids: list[str] = Field(default_factory=list)
     evidence: list[EvidenceRef] = Field(default_factory=list)
 
 

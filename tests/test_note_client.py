@@ -138,10 +138,13 @@ def test_final_prompt_requires_focused_diagrams_and_hides_evidence(tmp_path: Pat
     assert "分别拆成独立知识点" in prompt
     assert "summary" in prompt
     assert "extensions 达到 4 项" in prompt
+    assert "每个输入 section_id" in prompt
+    assert "source_section_ids" in prompt
 
     review_prompt = completions.calls[1]["messages"][0]["content"]
     assert "知识点粒度" in review_prompt
     assert "4 项以上拓展" in review_prompt
+    assert "所有输入章节" in review_prompt
 
 
 def test_invalid_note_is_repaired_at_most_twice(tmp_path: Path) -> None:

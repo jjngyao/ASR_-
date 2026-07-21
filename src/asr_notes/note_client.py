@@ -13,9 +13,9 @@ from asr_notes.models import ReviewResult, StructuredNote
 from asr_notes.quality import validate_structured_note
 from asr_notes.storage import atomic_write_json
 
-GENERATE_PROMPT_VERSION = "deepseek-note-generate-v4"
+GENERATE_PROMPT_VERSION = "deepseek-note-generate-v5"
 REPAIR_PROMPT_VERSION = "deepseek-note-repair-v1"
-REVIEW_PROMPT_VERSION = "deepseek-note-review-v3"
+REVIEW_PROMPT_VERSION = "deepseek-note-review-v4"
 
 NOTE_RULES = """你负责把录音转写整理成可审计的中文笔记。
 不得虚构录音中没有的事实；推断必须标记为 inference。
@@ -31,6 +31,8 @@ evidence 仅供内部质量校验；最终文档不得展示录音 ID、segment 
 每个知识点必须填写 summary（一句话简单概括）、paragraphs（概念解释）和 extensions（拓展知识点）。
 paragraphs 仅根据输入说明该概念是什么、如何判断、适用场景及与相近概念的区别；输入未涉及的部分不得用外部知识补全。
 extensions 少于 4 项时使用列表；extensions 达到 4 项时必须同时填写 extension_table，并由表格展示附属知识点。
+payload.sections 中的每个输入 section_id 都必须至少由一个知识点覆盖，不得因示例概念而忽略其他章节。
+每个知识点必须在 source_section_ids 中填写其真实来源 section_id；禁止引用输入中不存在的 section_id。
 mermaid 仅允许使用 flowchart TD、flowchart LR 或 sequenceDiagram；禁止 mindmap。
 根据内容选择图表：流程用 flowchart，交互顺序用 sequenceDiagram，概念关系用简洁树状 flowchart。
 每张图只围绕当前知识点，建议 3 至 8 个核心节点，可含少量直接相关拓展，不生成覆盖全文的复杂大图。
@@ -131,6 +133,7 @@ class NoteClient:
             "你是独立审稿角色。检查主题覆盖、重复、事实与推断边界、证据支持、"
             "知识点粒度是否足够细、并列概念是否分别成节、简单概括与概念解释是否完整、"
             "拓展内容是否重复以及 4 项以上拓展是否使用表格、"
+            "所有输入章节是否均由知识点覆盖、是否存在只围绕示例概念而遗漏其他章节的情况、"
             "每个知识点图表是否紧扣正文且保持简洁、图表类型是否正确、表格选型和飞书排版质量；"
             "确认最终展示不含任何可见证据索引。只输出合法 JSON；"
             "不得使用录音之外的外部知识判断内容是否正确、过时或属于口误；"
