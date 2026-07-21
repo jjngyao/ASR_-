@@ -27,7 +27,7 @@ def test_final_note_requires_visuals() -> None:
 
     errors = validate_structured_note(note, payload_with_segment(), require_visuals=True)
 
-    assert "final note requires a mind map" in errors
+    assert "final note requires at least one knowledge section" in errors
     assert "final note requires at least one table" in errors
 
 
@@ -117,3 +117,43 @@ def test_fact_decision_and_action_require_evidence() -> None:
     errors = validate_structured_note(note, payload_with_segment(), require_visuals=False)
 
     assert "fact must include evidence: 无证据事实" in errors
+
+
+def test_final_note_requires_focused_knowledge_sections() -> None:
+    note = StructuredNote(
+        title="标题",
+        summary=[],
+        items=[],
+        review_flags=[],
+        tables=[NoteTable(title="表", headers=["项"], rows=[])],
+    )
+
+    errors = validate_structured_note(note, payload_with_segment(), require_visuals=True)
+
+    assert "final note requires at least one knowledge section" in errors
+
+
+def test_knowledge_section_rejects_missing_diagram_and_mindmap() -> None:
+    note = StructuredNote.model_validate(
+        {
+            "title": "标题",
+            "summary": [],
+            "items": [],
+            "review_flags": [],
+            "tables": [{"title": "表", "headers": ["项"], "rows": []}],
+            "knowledge_sections": [
+                {"title": "无图", "paragraphs": ["内容"], "mermaid": "", "evidence": []},
+                {
+                    "title": "旧式图",
+                    "paragraphs": ["内容"],
+                    "mermaid": "mindmap\n  root((旧式图))",
+                    "evidence": [],
+                },
+            ],
+        }
+    )
+
+    errors = validate_structured_note(note, payload_with_segment(), require_visuals=True)
+
+    assert "knowledge section '无图' requires a Mermaid diagram" in errors
+    assert "knowledge section '旧式图' uses forbidden mindmap syntax" in errors

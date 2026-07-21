@@ -91,3 +91,34 @@ def test_render_table_escapes_pipes() -> None:
 
     assert "### 范围对比" in output
     assert "| 发布 \\| 范围 | 先内测 |" in output
+
+
+def test_render_places_a_focused_mermaid_diagram_after_each_knowledge_point() -> None:
+    note = StructuredNote.model_validate(
+        {
+            "title": "课程笔记",
+            "summary": [],
+            "items": [],
+            "review_flags": [],
+            "knowledge_sections": [
+                {
+                    "title": "向量空间",
+                    "paragraphs": ["词语会被放入高维向量空间。"],
+                    "mermaid": "flowchart TD\n  A[向量空间] --> B[距离]\n  A --> C[方向]",
+                    "evidence": [],
+                },
+                {
+                    "title": "模型生成流程",
+                    "paragraphs": ["模型根据上下文逐步预测。"],
+                    "mermaid": "sequenceDiagram\n  participant U as 输入\n  participant M as 模型\n  U->>M: 上下文",
+                    "evidence": [],
+                },
+            ],
+        }
+    )
+
+    output = render_markdown(note)
+
+    assert "### 1. 向量空间\n\n词语会被放入高维向量空间。\n\n```mermaid\nflowchart TD" in output
+    assert "### 2. 模型生成流程\n\n模型根据上下文逐步预测。\n\n```mermaid\nsequenceDiagram" in output
+    assert "mindmap" not in output

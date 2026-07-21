@@ -81,6 +81,15 @@ def render_table(table: NoteTable) -> str:
     return "\n".join(lines)
 
 
+def render_knowledge_sections(note: StructuredNote) -> list[str]:
+    lines = ["", "## 一、核心知识点"]
+    for index, section in enumerate(note.knowledge_sections, start=1):
+        lines.extend(["", f"### {index}. {section.title}", ""])
+        lines.extend(section.paragraphs)
+        lines.extend(["", "```mermaid", section.mermaid.strip(), "```"])
+    return lines
+
+
 def render_markdown(note: StructuredNote) -> str:
     by_kind: dict[str, list[NoteItem]] = defaultdict(list)
     for item in note.items:
@@ -91,7 +100,9 @@ def render_markdown(note: StructuredNote) -> str:
         lines.extend(["", "> 📌 **核心摘要**"])
         lines.extend(f"> - {summary}" for summary in note.summary)
 
-    if note.mind_map:
+    if note.knowledge_sections:
+        lines.extend(render_knowledge_sections(note))
+    elif note.mind_map:
         lines.extend(
             [
                 "",

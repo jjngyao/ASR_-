@@ -6,7 +6,7 @@ import pytest
 from asr_notes.asr_client import RequestBudget
 from asr_notes.models import (
     EvidenceRef,
-    MindMapNode,
+    KnowledgeSection,
     NoteItem,
     NoteTable,
     NoteTableRow,
@@ -60,7 +60,14 @@ def final_note(title: str = "总笔记") -> StructuredNote:
         summary=["核心摘要"],
         items=[],
         review_flags=[],
-        mind_map=[MindMapNode(id="root", label="核心主题")],
+        knowledge_sections=[
+            KnowledgeSection(
+                title="核心主题",
+                paragraphs=["方案已经确认。"],
+                mermaid="flowchart TD\n  A[方案] --> B[确认]",
+                evidence=[evidence()],
+            )
+        ],
         tables=[
             NoteTable(
                 title="结论表",
@@ -112,6 +119,21 @@ def test_note_client_uses_deepseek_json_output(tmp_path: Path) -> None:
     assert "不得使用录音之外的外部知识" in call["messages"][0]["content"]
 
 
+def test_final_prompt_requires_focused_diagrams_and_hides_evidence(tmp_path: Path) -> None:
+    client, completions = make_client(
+        tmp_path,
+        [final_note().model_dump_json(), ReviewResult(issues=[]).model_dump_json()],
+    )
+
+    client.create_note("final", source_payload())
+
+    prompt = completions.calls[0]["messages"][0]["content"]
+    assert "禁止 mindmap" in prompt
+    assert "flowchart TD" in prompt
+    assert "sequenceDiagram" in prompt
+    assert "最终文档不得展示录音 ID" in prompt
+
+
 def test_invalid_note_is_repaired_at_most_twice(tmp_path: Path) -> None:
     outputs = [
         segment_note(segment_id="missing").model_dump_json(),
@@ -153,6 +175,8 @@ def test_final_note_retries_invalid_review_repair(tmp_path: Path) -> None:
     assert len(completions.calls) == 4
     assert "审稿" in completions.calls[1]["messages"][0]["content"]
     assert "不得使用录音之外的外部知识" in completions.calls[1]["messages"][0]["content"]
+    assert "每个知识点图表" in completions.calls[1]["messages"][0]["content"]
+    assert "可见证据索引" in completions.calls[1]["messages"][0]["content"]
     assert len(list((tmp_path / "reviews").glob("*.json"))) == 1
 
 

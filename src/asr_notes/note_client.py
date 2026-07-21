@@ -25,7 +25,11 @@ NOTE_RULES = """你负责把录音转写整理成可审计的中文笔记。
 evidence 仅供内部质量校验；最终文档不得展示录音 ID、segment ID、时间戳、来源列或原始转写索引。
 行动项只有在原文明确给出时才能填写负责人和截止时间。
 只输出合法 JSON，不要使用 Markdown 代码围栏或补充说明。
-最终阶段必须输出内容驱动的 mind_map 和至少一张 tables 表格；其他阶段保持两者为空。
+最终阶段必须输出 knowledge_sections 和至少一张 tables 表格；其他阶段保持 knowledge_sections 为空。
+每个 knowledge_sections 条目对应一个独立知识点：paragraphs 保留该知识点正文，mermaid 紧随正文。
+mermaid 仅允许使用 flowchart TD、flowchart LR 或 sequenceDiagram；禁止 mindmap。
+根据内容选择图表：流程用 flowchart，交互顺序用 sequenceDiagram，概念关系用简洁树状 flowchart。
+每张图只围绕当前知识点，建议 3 至 8 个核心节点，可含少量直接相关拓展，不生成覆盖全文的复杂大图。
 """
 
 ModelT = TypeVar("ModelT", bound=BaseModel)
@@ -121,7 +125,8 @@ class NoteClient:
     def _review(self, payload: object, note: StructuredNote) -> tuple[ReviewResult, str]:
         system = (
             "你是独立审稿角色。检查主题覆盖、重复、事实与推断边界、证据支持、"
-            "思维导图层级、表格选型和飞书排版质量。只输出合法 JSON；"
+            "每个知识点图表是否紧扣正文且保持简洁、图表类型是否正确、表格选型和飞书排版质量；"
+            "确认最终展示不含任何可见证据索引。只输出合法 JSON；"
             "不得使用录音之外的外部知识判断内容是否正确、过时或属于口误；"
             "没有问题时 issues 必须为空。"
             f"提示词版本 {REVIEW_PROMPT_VERSION}。\n{self._schema_prompt(ReviewResult)}"

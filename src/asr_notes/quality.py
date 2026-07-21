@@ -32,7 +32,25 @@ def _all_evidence(note: StructuredNote) -> list[EvidenceRef]:
     evidence = [ref for item in note.items for ref in item.evidence]
     evidence.extend(ref for node in note.mind_map for ref in node.evidence)
     evidence.extend(ref for table in note.tables for row in table.rows for ref in row.evidence)
+    evidence.extend(ref for section in note.knowledge_sections for ref in section.evidence)
     return evidence
+
+
+def _validate_knowledge_sections(note: StructuredNote) -> list[str]:
+    errors: list[str] = []
+    allowed_starts = ("flowchart TD", "flowchart LR", "sequenceDiagram")
+    for section in note.knowledge_sections:
+        mermaid = section.mermaid.strip()
+        if not mermaid:
+            errors.append(f"knowledge section '{section.title}' requires a Mermaid diagram")
+            continue
+        if "mindmap" in mermaid.lower():
+            errors.append(f"knowledge section '{section.title}' uses forbidden mindmap syntax")
+        elif not mermaid.startswith(allowed_starts):
+            errors.append(
+                f"knowledge section '{section.title}' must use flowchart TD/LR or sequenceDiagram"
+            )
+    return errors
 
 
 def _validate_mind_map(note: StructuredNote) -> list[str]:
@@ -76,12 +94,13 @@ def validate_structured_note(
     require_visuals: bool,
 ) -> list[str]:
     errors: list[str] = []
-    if require_visuals and not note.mind_map:
-        errors.append("final note requires a mind map")
+    if require_visuals and not note.knowledge_sections:
+        errors.append("final note requires at least one knowledge section")
     if require_visuals and not note.tables:
         errors.append("final note requires at least one table")
 
     errors.extend(_validate_mind_map(note))
+    errors.extend(_validate_knowledge_sections(note))
     for table in note.tables:
         if not table.headers:
             errors.append(f"table '{table.title}' requires at least one header")

@@ -62,6 +62,13 @@ class NoteTable(BaseModel):
     rows: list[NoteTableRow]
 
 
+class KnowledgeSection(BaseModel):
+    title: str
+    paragraphs: list[str]
+    mermaid: str
+    evidence: list[EvidenceRef] = Field(default_factory=list)
+
+
 class ReviewResult(BaseModel):
     issues: list[str]
 
@@ -73,3 +80,4 @@ class StructuredNote(BaseModel):
     review_flags: list[str]
     mind_map: list[MindMapNode] = Field(default_factory=list)
     tables: list[NoteTable] = Field(default_factory=list)
+    knowledge_sections: list[KnowledgeSection] = Field(default_factory=list)
